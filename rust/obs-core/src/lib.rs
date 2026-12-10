@@ -476,15 +476,12 @@ impl ObsController {
                             } => {
                                 let updated_active = {
                                     let mut guard = snapshot_ev.lock().unwrap();
-                                    if let Some(thumb_scene) =
-                                        resolve_thumbnail_refresh_scene(&guard, &scene.name)
-                                    {
-                                        enqueue_scene_thumbnails(
-                                            &thumbnail_queue,
-                                            &thumbnail_notify,
-                                            [thumb_scene],
-                                        );
-                                    }
+                                    enqueue_thumbnail_refresh(
+                                        &guard,
+                                        &scene.name,
+                                        &thumbnail_queue,
+                                        &thumbnail_notify,
+                                    );
                                     if apply_item_enabled(
                                         &mut guard,
                                         &scene.name,
@@ -510,15 +507,12 @@ impl ObsController {
                             Event::SceneItemListReindexed { scene, items } => {
                                 let updated_active = {
                                     let mut guard = snapshot_ev.lock().unwrap();
-                                    if let Some(thumb_scene) =
-                                        resolve_thumbnail_refresh_scene(&guard, &scene.name)
-                                    {
-                                        enqueue_scene_thumbnails(
-                                            &thumbnail_queue,
-                                            &thumbnail_notify,
-                                            [thumb_scene],
-                                        );
-                                    }
+                                    enqueue_thumbnail_refresh(
+                                        &guard,
+                                        &scene.name,
+                                        &thumbnail_queue,
+                                        &thumbnail_notify,
+                                    );
                                     if apply_items_reindexed(&mut guard, &scene.name, &items) {
                                         sync_slideshows_from_active_edit(&mut guard);
                                         Some(guard.clone())
@@ -553,15 +547,12 @@ impl ObsController {
                                     _ => None,
                                 };
                                 let mut guard = snapshot_ev.lock().unwrap();
-                                if let Some(thumb_scene) =
-                                    resolve_thumbnail_refresh_scene(&guard, &scene.name)
-                                {
-                                    enqueue_scene_thumbnails(
-                                        &thumbnail_queue,
-                                        &thumbnail_notify,
-                                        [thumb_scene],
-                                    );
-                                }
+                                enqueue_thumbnail_refresh(
+                                    &guard,
+                                    &scene.name,
+                                    &thumbnail_queue,
+                                    &thumbnail_notify,
+                                );
                                 let mut changed = false;
                                 if let Some(sources) = active_sources {
                                     for input in &mut guard.audio_inputs {
@@ -600,15 +591,12 @@ impl ObsController {
                                     _ => None,
                                 };
                                 let mut guard = snapshot_ev.lock().unwrap();
-                                if let Some(thumb_scene) =
-                                    resolve_thumbnail_refresh_scene(&guard, &scene.name)
-                                {
-                                    enqueue_scene_thumbnails(
-                                        &thumbnail_queue,
-                                        &thumbnail_notify,
-                                        [thumb_scene],
-                                    );
-                                }
+                                enqueue_thumbnail_refresh(
+                                    &guard,
+                                    &scene.name,
+                                    &thumbnail_queue,
+                                    &thumbnail_notify,
+                                );
                                 let mut changed = false;
                                 if let Some(sources) = active_sources {
                                     for input in &mut guard.audio_inputs {
@@ -1542,6 +1530,17 @@ fn enqueue_scene_thumbnails(
     notify.notify_waiters();
 }
 
+fn enqueue_thumbnail_refresh(
+    guard: &ObsStateSnapshot,
+    target_name: &str,
+    queue: &Mutex<VecDeque<String>>,
+    notify: &Notify,
+) {
+    if let Some(thumb_scene) = resolve_thumbnail_refresh_scene(guard, target_name) {
+        enqueue_scene_thumbnails(queue, notify, [thumb_scene]);
+    }
+}
+
 fn next_round_robin_scene(
     snapshot: &ObsStateSnapshot,
     preview_polling_enabled: bool,
@@ -1566,6 +1565,26 @@ fn next_round_robin_scene(
     None
 }
 
+async fn fetch_and_emit_thumbnail(
+    client: &obws::Client,
+    snapshot: &Mutex<ObsStateSnapshot>,
+    listener: &Arc<dyn ObsEventListener>,
+    scene_name: String,
+) {
+    if let Some(jpeg_bytes) = fetch_screenshot_jpeg(
+        client,
+        &scene_name,
+        SCENE_THUMBNAIL_WIDTH,
+        SCENE_THUMBNAIL_HEIGHT,
+    )
+    .await
+    {
+        if snapshot.lock().unwrap().status == ConnectionStatus::Connected {
+            listener.on_scene_thumbnail(scene_name, jpeg_bytes);
+        }
+    }
+}
+
 fn spawn_thumbnail_task(
     client: Arc<obws::Client>,
     listener: Arc<dyn ObsEventListener>,
@@ -1583,18 +1602,7 @@ fn spawn_thumbnail_task(
                 if snapshot.lock().unwrap().status != ConnectionStatus::Connected {
                     break;
                 }
-                if let Some(jpeg_bytes) = fetch_screenshot_jpeg(
-                    &client,
-                    &scene_name,
-                    SCENE_THUMBNAIL_WIDTH,
-                    SCENE_THUMBNAIL_HEIGHT,
-                )
-                .await
-                {
-                    if snapshot.lock().unwrap().status == ConnectionStatus::Connected {
-                        listener.on_scene_thumbnail(scene_name, jpeg_bytes);
-                    }
-                }
+                fetch_and_emit_thumbnail(&client, &snapshot, &listener, scene_name).await;
                 continue;
             }
 
@@ -1618,18 +1626,7 @@ fn spawn_thumbnail_task(
                 next_round_robin_scene(&guard, preview_polling_enabled, &mut cursor)
             };
             if let Some(scene_name) = next_scene {
-                if let Some(jpeg_bytes) = fetch_screenshot_jpeg(
-                    &client,
-                    &scene_name,
-                    SCENE_THUMBNAIL_WIDTH,
-                    SCENE_THUMBNAIL_HEIGHT,
-                )
-                .await
-                {
-                    if snapshot.lock().unwrap().status == ConnectionStatus::Connected {
-                        listener.on_scene_thumbnail(scene_name, jpeg_bytes);
-                    }
-                }
+                fetch_and_emit_thumbnail(&client, &snapshot, &listener, scene_name).await;
             }
         }
     })

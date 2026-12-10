@@ -195,6 +195,9 @@ class RustObsRepository : ObsRepository {
     }
 
     override fun setPreviewPolling(enabled: Boolean, intervalMs: Int, width: Int, height: Int) {
+        if (!enabled) {
+            _previewFrames.value = PreviewFrames()
+        }
         controller.setPreviewPolling(
             enabled = enabled,
             intervalMs = intervalMs.toUInt(),

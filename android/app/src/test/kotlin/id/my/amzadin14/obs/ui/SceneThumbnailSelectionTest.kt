@@ -76,4 +76,48 @@ class SceneThumbnailSelectionTest {
             resolveSceneTileThumbnailBytes("Main Camera", state, previewFrames, cached),
         )
     }
+
+    @Test
+    fun fallsBackToCachedThumbnailsWhenLivePreviewIsInactive() {
+        val staleProgram = byteArrayOf(1, 2, 3)
+        val stalePreview = byteArrayOf(4, 5, 6)
+        val cachedSlides = byteArrayOf(7, 8, 9)
+        val cachedCamera = byteArrayOf(10, 11, 12)
+
+        val state = emptyObsStateSnapshot(
+            status = ConnectionStatus.CONNECTED,
+            programScene = "Slides",
+            previewScene = "Main Camera",
+            studioModeEnabled = true,
+        )
+        val previewFrames = PreviewFrames(
+            programFrame = ObsPreviewFrame(PreviewTarget.PROGRAM, "Slides", staleProgram),
+            previewFrame = ObsPreviewFrame(PreviewTarget.PREVIEW, "Main Camera", stalePreview),
+        )
+        val cached = mapOf(
+            "Slides" to cachedSlides,
+            "Main Camera" to cachedCamera,
+        )
+
+        assertArrayEquals(
+            cachedSlides,
+            resolveSceneTileThumbnailBytes(
+                sceneName = "Slides",
+                state = state,
+                previewFrames = previewFrames,
+                sceneThumbnails = cached,
+                livePreviewActive = false,
+            ),
+        )
+        assertArrayEquals(
+            cachedCamera,
+            resolveSceneTileThumbnailBytes(
+                sceneName = "Main Camera",
+                state = state,
+                previewFrames = previewFrames,
+                sceneThumbnails = cached,
+                livePreviewActive = false,
+            ),
+        )
+    }
 }

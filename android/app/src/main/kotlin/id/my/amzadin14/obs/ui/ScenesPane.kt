@@ -52,6 +52,7 @@ internal fun ScenesPane(
     state: ObsStateSnapshot,
     previewFrames: PreviewFrames = PreviewFrames(),
     sceneThumbnails: Map<String, ByteArray> = emptyMap(),
+    livePreviewActive: Boolean = false,
     hasSavedHosts: Boolean,
     onOpenHosts: () -> Unit,
     onScanQr: () -> Unit,
@@ -96,6 +97,7 @@ internal fun ScenesPane(
                 state = state,
                 previewFrames = previewFrames,
                 sceneThumbnails = sceneThumbnails,
+                livePreviewActive = livePreviewActive,
             )
             SceneTile(
                 scene = scene,
