@@ -280,6 +280,10 @@ fun ObsControlScreen(
             bottomBar = {
                 if (!isTwoPane) {
                     Column {
+                        StickySlideBar(
+                            state = state,
+                            onTriggerMediaAction = actions.onTriggerMediaAction,
+                        )
                         if (isConnected && state.studioModeEnabled) {
                             StudioModeTakeBar(
                                 previewScene = state.previewScene,
@@ -392,6 +396,10 @@ fun ObsControlScreen(
                                 actions = actions,
                             )
                         }
+                        StickySlideBar(
+                            state = state,
+                            onTriggerMediaAction = actions.onTriggerMediaAction,
+                        )
                     }
                 }
             } else {
@@ -909,6 +917,8 @@ private fun ConnectedPreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -938,6 +948,8 @@ private fun StudioModePreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -967,6 +979,8 @@ private fun CollapsedPreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -997,6 +1011,8 @@ private fun SourcesStudioModePreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1027,6 +1043,8 @@ private fun EmptyStatePreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = emptyList(),
@@ -1056,6 +1074,8 @@ private fun ReconnectingPreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1085,6 +1105,8 @@ private fun AuthFailedPreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1125,6 +1147,8 @@ private fun LandscapeTwoPanePreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1154,6 +1178,8 @@ private fun StudioModeLargeFontPreview() {
                 audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),

@@ -40,6 +40,8 @@ class FakeObsRepositoryTest {
                 audioInputs = emptyList(),
                 sceneCollections = emptyList(),
                 currentSceneCollection = null,
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -70,6 +72,8 @@ class FakeObsRepositoryTest {
                 audioInputs = emptyList(),
                 sceneCollections = emptyList(),
                 currentSceneCollection = null,
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -110,6 +114,8 @@ class FakeObsRepositoryTest {
                 audioInputs = emptyList(),
                 sceneCollections = emptyList(),
                 currentSceneCollection = null,
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -140,6 +146,8 @@ class FakeObsRepositoryTest {
                 audioInputs = emptyList(),
                 sceneCollections = emptyList(),
                 currentSceneCollection = null,
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -204,6 +212,8 @@ class FakeObsRepositoryTest {
                 audioInputs = emptyList(),
                 sceneCollections = emptyList(),
                 currentSceneCollection = null,
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -241,6 +251,8 @@ class FakeObsRepositoryTest {
                 ),
                 sceneCollections = emptyList(),
                 currentSceneCollection = null,
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             ),
             initialMeters = mapOf(
                 "Mic/Aux" to ObsAudioMeter(
@@ -284,6 +296,8 @@ class FakeObsRepositoryTest {
                 audioInputs = emptyList(),
                 sceneCollections = emptyList(),
                 currentSceneCollection = null,
+                programSlideshowInputs = emptyList(),
+                previewSlideshowInputs = emptyList(),
             )
         )
 

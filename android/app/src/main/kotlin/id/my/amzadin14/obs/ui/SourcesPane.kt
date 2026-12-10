@@ -28,7 +28,6 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,7 +35,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -113,25 +111,13 @@ internal fun SourcesPane(
     var pendingRestartInputName by remember { mutableStateOf<String?>(null) }
 
     pendingRestartInputName?.let { inputName ->
-        AlertDialog(
-            onDismissRequest = { pendingRestartInputName = null },
-            title = { Text("Restart Slide Show?") },
-            text = { Text("Restart \"$inputName\" back to slide 1?") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingRestartInputName = null
-                        onTriggerMediaAction(inputName, ObsMediaAction.RESTART)
-                    },
-                ) {
-                    Text("Restart")
-                }
+        RestartSlideShowDialog(
+            inputName = inputName,
+            onConfirm = {
+                pendingRestartInputName = null
+                onTriggerMediaAction(inputName, ObsMediaAction.RESTART)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingRestartInputName = null }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { pendingRestartInputName = null },
         )
     }
 
@@ -500,6 +486,8 @@ private fun SourcesNormalModePreview() {
                     audioInputs = emptyList(),
                     sceneCollections = listOf("Main Event", "Backup Deck"),
                     currentSceneCollection = "Main Event",
+                    programSlideshowInputs = listOf("Main Deck", "Nested Deck"),
+                    previewSlideshowInputs = emptyList(),
                 ),
                 onOpenConnect = {},
                 onSetSceneItemEnabled = { _, _, _ -> },

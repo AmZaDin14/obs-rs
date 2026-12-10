@@ -67,6 +67,8 @@ class RustObsRepository : ObsRepository {
             audioInputs = emptyList(),
             sceneCollections = emptyList(),
             currentSceneCollection = null,
+            programSlideshowInputs = emptyList(),
+            previewSlideshowInputs = emptyList(),
         )
     )
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()

@@ -92,6 +92,8 @@ pub struct ObsStateSnapshot {
     pub audio_inputs: Vec<ObsAudioInput>,
     pub scene_collections: Vec<String>,
     pub current_scene_collection: Option<String>,
+    pub program_slideshow_inputs: Vec<String>,
+    pub preview_slideshow_inputs: Vec<String>,
 }
 
 impl Default for ObsStateSnapshot {
@@ -111,6 +113,8 @@ impl Default for ObsStateSnapshot {
             audio_inputs: Vec::new(),
             scene_collections: Vec::new(),
             current_scene_collection: None,
+            program_slideshow_inputs: Vec::new(),
+            preview_slideshow_inputs: Vec::new(),
         }
     }
 }
@@ -244,6 +248,8 @@ impl ObsController {
             s.audio_inputs.clear();
             s.scene_collections.clear();
             s.current_scene_collection = None;
+            s.program_slideshow_inputs.clear();
+            s.preview_slideshow_inputs.clear();
         });
 
         let listener = self.listener.clone();
@@ -357,10 +363,13 @@ impl ObsController {
                         }
                         let (updated, refresh_target) = match event {
                             Event::CurrentProgramSceneChanged { id } => {
-                                let active_sources =
-                                    collect_scene_source_names(&client_ev, &id.name).await;
+                                let (active_sources, program_slideshows) = tokio::join!(
+                                    collect_scene_source_names(&client_ev, &id.name),
+                                    fetch_visible_slideshows(&client_ev, &id.name),
+                                );
                                 let mut guard = snapshot_ev.lock().unwrap();
                                 guard.program_scene = Some(id.name);
+                                guard.program_slideshow_inputs = program_slideshows;
                                 for input in &mut guard.audio_inputs {
                                     input.in_program_scene = active_sources.contains(&input.name);
                                 }
@@ -368,16 +377,35 @@ impl ObsController {
                                 (Some(guard.clone()), refresh)
                             }
                             Event::CurrentPreviewSceneChanged { id } => {
+                                let preview_slideshows =
+                                    fetch_visible_slideshows(&client_ev, &id.name).await;
                                 let mut guard = snapshot_ev.lock().unwrap();
                                 guard.preview_scene = Some(id.name);
+                                guard.preview_slideshow_inputs = if guard.studio_mode_enabled {
+                                    preview_slideshows
+                                } else {
+                                    Vec::new()
+                                };
                                 let refresh = sync_active_edit_scene(&mut guard);
                                 (Some(guard.clone()), refresh)
                             }
                             Event::StudioModeStateChanged { enabled } => {
+                                let prev_scene = if enabled {
+                                    snapshot_ev.lock().unwrap().preview_scene.clone()
+                                } else {
+                                    None
+                                };
+                                let prev_slideshows = match prev_scene.as_deref() {
+                                    Some(name) => Some(fetch_visible_slideshows(&client_ev, name).await),
+                                    None => None,
+                                };
                                 let mut guard = snapshot_ev.lock().unwrap();
                                 guard.studio_mode_enabled = enabled;
                                 if !enabled {
                                     guard.preview_scene = None;
+                                    guard.preview_slideshow_inputs.clear();
+                                } else if let Some(slides) = prev_slideshows {
+                                    guard.preview_slideshow_inputs = slides;
                                 }
                                 let refresh = sync_active_edit_scene(&mut guard);
                                 (Some(guard.clone()), refresh)
@@ -403,54 +431,103 @@ impl ObsController {
                                 item_id,
                                 enabled,
                             } => {
-                                let mut guard = snapshot_ev.lock().unwrap();
-                                if apply_item_enabled(&mut guard, &scene.name, item_id as i64, enabled)
-                                {
-                                    (Some(guard.clone()), None)
+                                let updated_active = {
+                                    let mut guard = snapshot_ev.lock().unwrap();
+                                    if apply_item_enabled(
+                                        &mut guard,
+                                        &scene.name,
+                                        item_id as i64,
+                                        enabled,
+                                    ) {
+                                        sync_slideshows_from_active_edit(&mut guard);
+                                        Some(guard.clone())
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some(snap) = updated_active {
+                                    (Some(snap), None)
                                 } else {
-                                    (None, None)
+                                    refresh_program_slideshows_if_detached(
+                                        &client_ev,
+                                        &snapshot_ev,
+                                    )
+                                    .await
                                 }
                             }
                             Event::SceneItemListReindexed { scene, items } => {
-                                let mut guard = snapshot_ev.lock().unwrap();
-                                if apply_items_reindexed(&mut guard, &scene.name, &items) {
-                                    (Some(guard.clone()), None)
+                                let updated_active = {
+                                    let mut guard = snapshot_ev.lock().unwrap();
+                                    if apply_items_reindexed(&mut guard, &scene.name, &items) {
+                                        sync_slideshows_from_active_edit(&mut guard);
+                                        Some(guard.clone())
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some(snap) = updated_active {
+                                    (Some(snap), None)
                                 } else {
-                                    (None, None)
+                                    refresh_program_slideshows_if_detached(
+                                        &client_ev,
+                                        &snapshot_ev,
+                                    )
+                                    .await
                                 }
                             }
                             Event::SceneItemCreated { scene, .. } => {
-                                let prog = snapshot_ev.lock().unwrap().program_scene.clone();
-                                if prog.as_deref() == Some(scene.name.as_str()) {
-                                    let active_sources =
-                                        collect_scene_source_names(&client_ev, &scene.name).await;
-                                    let mut guard = snapshot_ev.lock().unwrap();
-                                    for input in &mut guard.audio_inputs {
-                                        input.in_program_scene =
-                                            active_sources.contains(&input.name);
-                                    }
-                                    let refresh = if is_relevant_scene_or_group(&guard, &scene.name) {
-                                        guard.active_edit_scene.clone()
-                                    } else {
-                                        None
-                                    };
-                                    (Some(guard.clone()), refresh)
-                                } else {
+                                let (prog, active) = {
                                     let guard = snapshot_ev.lock().unwrap();
-                                    let refresh = if is_relevant_scene_or_group(&guard, &scene.name) {
-                                        guard.active_edit_scene.clone()
-                                    } else {
-                                        None
-                                    };
-                                    (None, refresh)
-                                }
-                            }
-                            Event::SceneItemRemoved { scene, item_id, .. } => {
-                                let prog = snapshot_ev.lock().unwrap().program_scene.clone();
+                                    (guard.program_scene.clone(), guard.active_edit_scene.clone())
+                                };
                                 let active_sources = if prog.as_deref() == Some(scene.name.as_str()) {
                                     Some(collect_scene_source_names(&client_ev, &scene.name).await)
                                 } else {
                                     None
+                                };
+                                let detached_prog_slideshows = match prog.as_deref() {
+                                    Some(p) if active.as_deref() != Some(p) => {
+                                        Some(fetch_visible_slideshows(&client_ev, p).await)
+                                    }
+                                    _ => None,
+                                };
+                                let mut guard = snapshot_ev.lock().unwrap();
+                                let mut changed = false;
+                                if let Some(sources) = active_sources {
+                                    for input in &mut guard.audio_inputs {
+                                        input.in_program_scene = sources.contains(&input.name);
+                                    }
+                                    changed = true;
+                                }
+                                if let Some(slides) = detached_prog_slideshows {
+                                    if guard.program_slideshow_inputs != slides {
+                                        guard.program_slideshow_inputs = slides;
+                                        changed = true;
+                                    }
+                                }
+                                let refresh = if is_relevant_scene_or_group(&guard, &scene.name) {
+                                    guard.active_edit_scene.clone()
+                                } else {
+                                    None
+                                };
+                                let snap = if changed { Some(guard.clone()) } else { None };
+                                (snap, refresh)
+                            }
+                            Event::SceneItemRemoved { scene, item_id, .. } => {
+                                let (prog, active) = {
+                                    let guard = snapshot_ev.lock().unwrap();
+                                    (guard.program_scene.clone(), guard.active_edit_scene.clone())
+                                };
+                                let active_sources = if prog.as_deref() == Some(scene.name.as_str()) {
+                                    Some(collect_scene_source_names(&client_ev, &scene.name).await)
+                                } else {
+                                    None
+                                };
+                                let detached_prog_slideshows = match prog.as_deref() {
+                                    Some(p) if active.as_deref() != Some(p) => {
+                                        Some(fetch_visible_slideshows(&client_ev, p).await)
+                                    }
+                                    _ => None,
                                 };
                                 let mut guard = snapshot_ev.lock().unwrap();
                                 let mut changed = false;
@@ -461,7 +538,14 @@ impl ObsController {
                                     changed = true;
                                 }
                                 if apply_item_removed(&mut guard, &scene.name, item_id as i64) {
+                                    sync_slideshows_from_active_edit(&mut guard);
                                     changed = true;
+                                }
+                                if let Some(slides) = detached_prog_slideshows {
+                                    if guard.program_slideshow_inputs != slides {
+                                        guard.program_slideshow_inputs = slides;
+                                        changed = true;
+                                    }
                                 }
                                 if changed {
                                     (Some(guard.clone()), None)
@@ -568,6 +652,8 @@ impl ObsController {
             s.audio_inputs.clear();
             s.scene_collections.clear();
             s.current_scene_collection = None;
+            s.program_slideshow_inputs.clear();
+            s.preview_slideshow_inputs.clear();
         });
     }
 
@@ -967,6 +1053,7 @@ fn spawn_refresh_scene_items(
                 && guard.active_edit_scene.as_deref() == Some(target_scene.as_str())
             {
                 guard.scene_items = items;
+                sync_slideshows_from_active_edit(&mut guard);
                 Some(guard.clone())
             } else {
                 None
@@ -1071,6 +1158,8 @@ struct ConnectedState {
     audio_inputs: Vec<ObsAudioInput>,
     scene_collections: Vec<String>,
     current_scene_collection: Option<String>,
+    program_slideshow_inputs: Vec<String>,
+    preview_slideshow_inputs: Vec<String>,
 }
 
 async fn fetch_connected_state(client: &obws::Client) -> obws::error::Result<ConnectedState> {
@@ -1102,6 +1191,24 @@ async fn fetch_connected_state(client: &obws::Client) -> obws::error::Result<Con
         Some(name) => fetch_scene_items(client, name).await,
         None => Vec::new(),
     };
+    let program_slideshow_inputs = match program_scene.as_deref() {
+        Some(name) if active_edit_scene.as_deref() == Some(name) => {
+            extract_visible_slideshows(&scene_items)
+        }
+        Some(name) => fetch_visible_slideshows(client, name).await,
+        None => Vec::new(),
+    };
+    let preview_slideshow_inputs = if studio_mode_enabled {
+        match preview_scene.as_deref() {
+            Some(name) if active_edit_scene.as_deref() == Some(name) => {
+                extract_visible_slideshows(&scene_items)
+            }
+            Some(name) => fetch_visible_slideshows(client, name).await,
+            None => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
     let audio_inputs = fetch_audio_inputs(client, program_scene.as_deref()).await;
     let (scene_collections, current_scene_collection) = match client.scene_collections().list().await
     {
@@ -1120,6 +1227,8 @@ async fn fetch_connected_state(client: &obws::Client) -> obws::error::Result<Con
         audio_inputs,
         scene_collections,
         current_scene_collection,
+        program_slideshow_inputs,
+        preview_slideshow_inputs,
     })
 }
 
@@ -1135,6 +1244,76 @@ fn apply_connected_state(s: &mut ObsStateSnapshot, loaded: ConnectedState) {
     s.audio_inputs = loaded.audio_inputs;
     s.scene_collections = loaded.scene_collections;
     s.current_scene_collection = loaded.current_scene_collection;
+    s.program_slideshow_inputs = loaded.program_slideshow_inputs;
+    s.preview_slideshow_inputs = loaded.preview_slideshow_inputs;
+}
+
+fn is_slideshow_input_kind(input_kind: Option<&str>) -> bool {
+    matches!(input_kind, Some("slideshow" | "slideshow_v2"))
+}
+
+fn collect_visible_slideshows(items: &[ObsSceneItem], out: &mut Vec<String>) {
+    for item in items {
+        if !item.enabled {
+            continue;
+        }
+        match item.kind {
+            ObsSceneItemKind::Input if is_slideshow_input_kind(item.input_kind.as_deref()) => {
+                out.push(item.source_name.clone());
+            }
+            ObsSceneItemKind::Group => {
+                collect_visible_slideshows(&item.children, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn extract_visible_slideshows(items: &[ObsSceneItem]) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_visible_slideshows(items, &mut out);
+    out
+}
+
+async fn fetch_visible_slideshows(client: &obws::Client, scene_name: &str) -> Vec<String> {
+    let items = fetch_scene_items(client, scene_name).await;
+    extract_visible_slideshows(&items)
+}
+
+fn sync_slideshows_from_active_edit(snapshot: &mut ObsStateSnapshot) {
+    let slides = extract_visible_slideshows(&snapshot.scene_items);
+    if snapshot.active_edit_scene == snapshot.program_scene {
+        snapshot.program_slideshow_inputs = slides.clone();
+    }
+    if snapshot.studio_mode_enabled && snapshot.active_edit_scene == snapshot.preview_scene {
+        snapshot.preview_slideshow_inputs = slides;
+    }
+}
+
+async fn refresh_program_slideshows_if_detached(
+    client: &obws::Client,
+    snapshot: &Mutex<ObsStateSnapshot>,
+) -> (Option<ObsStateSnapshot>, Option<String>) {
+    let (prog, active) = {
+        let guard = snapshot.lock().unwrap();
+        (guard.program_scene.clone(), guard.active_edit_scene.clone())
+    };
+    let Some(prog_name) = prog else {
+        return (None, None);
+    };
+    if active.as_deref() == Some(prog_name.as_str()) {
+        return (None, None);
+    }
+    let slides = fetch_visible_slideshows(client, &prog_name).await;
+    let mut guard = snapshot.lock().unwrap();
+    if guard.program_scene.as_deref() == Some(prog_name.as_str())
+        && guard.program_slideshow_inputs != slides
+    {
+        guard.program_slideshow_inputs = slides;
+        (Some(guard.clone()), None)
+    } else {
+        (None, None)
+    }
 }
 
 async fn fetch_scene_items(client: &obws::Client, scene_name: &str) -> Vec<ObsSceneItem> {
