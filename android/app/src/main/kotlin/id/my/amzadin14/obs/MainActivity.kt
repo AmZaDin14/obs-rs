@@ -115,6 +115,7 @@ class MainActivity : ComponentActivity() {
                         onSelectTransition = repository::setTransition,
                         onSetPreviewPolling = repository::setPreviewPolling,
                         onSetSceneItemEnabled = repository::setSceneItemEnabled,
+                        onTriggerMediaAction = repository::triggerMediaAction,
                         onSetInputMuted = repository::setInputMuted,
                         onSetInputVolume = repository::setInputVolume,
                         onFinishInputVolumeDrag = repository::finishInputVolumeDrag,

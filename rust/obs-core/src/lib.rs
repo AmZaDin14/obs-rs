@@ -121,6 +121,13 @@ pub enum PreviewTarget {
     Preview,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ObsMediaAction {
+    Previous,
+    Next,
+    Restart,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ObsPreviewFrame {
     pub target: PreviewTarget,
@@ -630,6 +637,20 @@ impl ObsController {
                     item_id,
                     enabled,
                 })
+                .await
+        });
+    }
+
+    pub fn trigger_media_action(&self, input_name: String, action: ObsMediaAction) {
+        let media_action = match action {
+            ObsMediaAction::Previous => obws::common::MediaAction::Previous,
+            ObsMediaAction::Next => obws::common::MediaAction::Next,
+            ObsMediaAction::Restart => obws::common::MediaAction::Restart,
+        };
+        self.spawn_command(move |client| async move {
+            client
+                .media_inputs()
+                .trigger_action(InputId::Name(input_name.as_str()), media_action)
                 .await
         });
     }

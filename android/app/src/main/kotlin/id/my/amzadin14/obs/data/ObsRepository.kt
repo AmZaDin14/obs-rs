@@ -8,6 +8,7 @@ import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsAudioMeter
 import uniffi.obs_core.ObsController
 import uniffi.obs_core.ObsEventListener
+import uniffi.obs_core.ObsMediaAction
 import uniffi.obs_core.ObsPreviewFrame
 import uniffi.obs_core.ObsSceneItemKind
 import uniffi.obs_core.ObsStateSnapshot
@@ -40,6 +41,7 @@ interface ObsRepository {
     fun setTransition(transitionName: String)
     fun setPreviewPolling(enabled: Boolean, intervalMs: Int, width: Int, height: Int)
     fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean)
+    fun triggerMediaAction(inputName: String, action: ObsMediaAction)
     fun setInputMuted(inputName: String, muted: Boolean)
     fun setInputVolume(inputName: String, faderPos: Float)
     fun finishInputVolumeDrag(inputName: String)
@@ -141,6 +143,10 @@ class RustObsRepository : ObsRepository {
         controller.setSceneItemEnabled(sceneName, itemId, enabled)
     }
 
+    override fun triggerMediaAction(inputName: String, action: ObsMediaAction) {
+        controller.triggerMediaAction(inputName, action)
+    }
+
     override fun setInputMuted(inputName: String, muted: Boolean) {
         controller.setInputMuted(inputName, muted)
     }
@@ -188,6 +194,10 @@ class FakeObsRepository(
 
     var lastPreviewPollingConfig: PreviewPollingConfig? = null
         private set
+
+    private val _recordedMediaActions = mutableListOf<Pair<String, ObsMediaAction>>()
+    val recordedMediaActions: List<Pair<String, ObsMediaAction>>
+        get() = _recordedMediaActions.toList()
 
     fun emitPreviewFrame(frame: ObsPreviewFrame) {
         _previewFrames.update { current ->
@@ -292,6 +302,10 @@ class FakeObsRepository(
             }
             current.copy(sceneItems = updatedItems)
         }
+    }
+
+    override fun triggerMediaAction(inputName: String, action: ObsMediaAction) {
+        _recordedMediaActions.add(inputName to action)
     }
 
     override fun setInputMuted(inputName: String, muted: Boolean) {

@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsAudioMeter
+import uniffi.obs_core.ObsMediaAction
 import uniffi.obs_core.ObsScene
 import uniffi.obs_core.ObsSceneItem
 import uniffi.obs_core.ObsSceneItemKind
@@ -117,6 +118,7 @@ data class ObsDeckActions(
     val onTriggerTake: () -> Unit = {},
     val onSelectTransition: (String) -> Unit = {},
     val onSetSceneItemEnabled: (sceneName: String, itemId: Long, enabled: Boolean) -> Unit = { _, _, _ -> },
+    val onTriggerMediaAction: (inputName: String, action: ObsMediaAction) -> Unit = { _, _ -> },
     val onSetInputMuted: (inputName: String, muted: Boolean) -> Unit = { _, _ -> },
     val onSetInputVolume: (inputName: String, faderPos: Float) -> Unit = { _, _ -> },
     val onFinishInputVolumeDrag: (inputName: String) -> Unit = {},
@@ -548,6 +550,7 @@ private fun DeckTabContent(
             state = state,
             onOpenConnect = onOpenHosts,
             onSetSceneItemEnabled = actions.onSetSceneItemEnabled,
+            onTriggerMediaAction = actions.onTriggerMediaAction,
             hasSavedHosts = hasSavedHosts,
             onScanQr = onScanQr,
             onAddHost = onAddHost,

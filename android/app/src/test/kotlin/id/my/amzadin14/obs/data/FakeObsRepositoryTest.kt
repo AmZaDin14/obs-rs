@@ -9,6 +9,7 @@ import org.junit.Test
 import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsAudioInput
 import uniffi.obs_core.ObsAudioMeter
+import uniffi.obs_core.ObsMediaAction
 import uniffi.obs_core.ObsMeterChannel
 import uniffi.obs_core.ObsPreviewFrame
 import uniffi.obs_core.ObsScene
@@ -263,5 +264,40 @@ class FakeObsRepositoryTest {
         repo.setAudioMetersEnabled(false)
         assertFalse(repo.audioMetersEnabled)
         assertTrue(repo.audioMeters.first().isEmpty())
+    }
+
+    @Test
+    fun triggerMediaActionRecordsDispatches() = runTest {
+        val repo = FakeObsRepository(
+            initialSnapshot = ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "127.0.0.1:4455",
+                errorMessage = null,
+                scenes = emptyList(),
+                programScene = "Slides",
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = emptyList(),
+                currentTransition = null,
+                activeEditScene = "Slides",
+                sceneItems = emptyList(),
+                audioInputs = emptyList(),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
+            )
+        )
+
+        repo.triggerMediaAction("Deck 1", ObsMediaAction.PREVIOUS)
+        repo.triggerMediaAction("Deck 1", ObsMediaAction.NEXT)
+        repo.triggerMediaAction("Deck 1", ObsMediaAction.RESTART)
+
+        assertEquals(
+            listOf(
+                "Deck 1" to ObsMediaAction.PREVIOUS,
+                "Deck 1" to ObsMediaAction.NEXT,
+                "Deck 1" to ObsMediaAction.RESTART,
+            ),
+            repo.recordedMediaActions,
+        )
     }
 }
