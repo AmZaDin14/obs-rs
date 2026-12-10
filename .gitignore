@@ -19,6 +19,7 @@ target/
 
 # Generated UniFFI / NDK outputs
 /android/app/src/main/jniLibs/
+/android/app/src/debug/jniLibs/
 /android/app/src/main/java/uniffi/
 /android/app/src/main/kotlin/uniffi/
 
