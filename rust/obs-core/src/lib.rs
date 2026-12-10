@@ -90,6 +90,8 @@ pub struct ObsStateSnapshot {
     pub active_edit_scene: Option<String>,
     pub scene_items: Vec<ObsSceneItem>,
     pub audio_inputs: Vec<ObsAudioInput>,
+    pub scene_collections: Vec<String>,
+    pub current_scene_collection: Option<String>,
 }
 
 impl Default for ObsStateSnapshot {
@@ -107,6 +109,8 @@ impl Default for ObsStateSnapshot {
             active_edit_scene: None,
             scene_items: Vec::new(),
             audio_inputs: Vec::new(),
+            scene_collections: Vec::new(),
+            current_scene_collection: None,
         }
     }
 }
@@ -231,6 +235,8 @@ impl ObsController {
             s.active_edit_scene = None;
             s.scene_items.clear();
             s.audio_inputs.clear();
+            s.scene_collections.clear();
+            s.current_scene_collection = None;
         });
 
         let listener = self.listener.clone();
@@ -275,8 +281,8 @@ impl ObsController {
                     }
                 };
 
-                let scene_list = match client.scenes().list().await {
-                    Ok(list) => list,
+                let loaded = match fetch_connected_state(&client).await {
+                    Ok(state) => state,
                     Err(err) => {
                         if !is_reconnect {
                             emit_snapshot(&listener, &snapshot, |s| {
@@ -289,35 +295,6 @@ impl ObsController {
                         continue;
                     }
                 };
-
-                let scenes: Vec<ObsScene> = scene_list
-                    .scenes
-                    .into_iter()
-                    .map(|s| ObsScene {
-                        name: s.id.name,
-                        index: s.index as u32,
-                    })
-                    .collect();
-                let program_scene = scene_list.current_program_scene.map(|s| s.name);
-                let preview_scene = scene_list.current_preview_scene.map(|s| s.name);
-                let studio_mode_enabled = client.ui().studio_mode_enabled().await.unwrap_or(false);
-                let (transitions, current_transition) = match client.transitions().list().await {
-                    Ok(list) => (
-                        list.transitions.into_iter().map(|t| t.id.name).collect(),
-                        list.current_scene_transition.map(|t| t.name),
-                    ),
-                    Err(_) => (Vec::new(), None),
-                };
-                let active_edit_scene = resolve_active_edit_scene(
-                    studio_mode_enabled,
-                    program_scene.as_deref(),
-                    preview_scene.as_deref(),
-                );
-                let scene_items = match active_edit_scene.as_deref() {
-                    Some(name) => fetch_scene_items(&client, name).await,
-                    None => Vec::new(),
-                };
-                let audio_inputs = fetch_audio_inputs(&client, program_scene.as_deref()).await;
                 let events = client.events();
                 let client = Arc::new(client);
                 if meters_enabled.load(Ordering::Relaxed) {
@@ -340,15 +317,7 @@ impl ObsController {
                 emit_snapshot(&listener, &snapshot, |s| {
                     s.status = ConnectionStatus::Connected;
                     s.error_message = None;
-                    s.scenes = scenes;
-                    s.program_scene = program_scene;
-                    s.preview_scene = preview_scene;
-                    s.studio_mode_enabled = studio_mode_enabled;
-                    s.transitions = transitions;
-                    s.current_transition = current_transition;
-                    s.active_edit_scene = active_edit_scene;
-                    s.scene_items = scene_items;
-                    s.audio_inputs = audio_inputs;
+                    apply_connected_state(s, loaded);
                 });
 
                 backoff = INITIAL_BACKOFF;
@@ -530,6 +499,21 @@ impl ObsController {
                                     }
                                 }
                             }
+                            Event::CurrentSceneCollectionChanged { .. } => {
+                                match fetch_connected_state(&client_ev).await {
+                                    Ok(loaded) => {
+                                        let mut guard = snapshot_ev.lock().unwrap();
+                                        apply_connected_state(&mut guard, loaded);
+                                        (Some(guard.clone()), None)
+                                    }
+                                    Err(_) => (None, None),
+                                }
+                            }
+                            Event::SceneCollectionListChanged { collections } => {
+                                let mut guard = snapshot_ev.lock().unwrap();
+                                guard.scene_collections = collections;
+                                (Some(guard.clone()), None)
+                            }
                             _ => (None, None),
                         };
                         if let Some(snap) = updated {
@@ -575,6 +559,17 @@ impl ObsController {
             s.active_edit_scene = None;
             s.scene_items.clear();
             s.audio_inputs.clear();
+            s.scene_collections.clear();
+            s.current_scene_collection = None;
+        });
+    }
+
+    pub fn set_scene_collection(&self, name: String) {
+        self.spawn_command(move |client| async move {
+            client
+                .scene_collections()
+                .set_current(name.as_str())
+                .await
         });
     }
 
@@ -1041,6 +1036,84 @@ fn resolve_active_edit_scene(
     } else {
         program_scene.map(str::to_string)
     }
+}
+
+struct ConnectedState {
+    scenes: Vec<ObsScene>,
+    program_scene: Option<String>,
+    preview_scene: Option<String>,
+    studio_mode_enabled: bool,
+    transitions: Vec<String>,
+    current_transition: Option<String>,
+    active_edit_scene: Option<String>,
+    scene_items: Vec<ObsSceneItem>,
+    audio_inputs: Vec<ObsAudioInput>,
+    scene_collections: Vec<String>,
+    current_scene_collection: Option<String>,
+}
+
+async fn fetch_connected_state(client: &obws::Client) -> obws::error::Result<ConnectedState> {
+    let scene_list = client.scenes().list().await?;
+    let scenes: Vec<ObsScene> = scene_list
+        .scenes
+        .into_iter()
+        .map(|s| ObsScene {
+            name: s.id.name,
+            index: s.index as u32,
+        })
+        .collect();
+    let program_scene = scene_list.current_program_scene.map(|s| s.name);
+    let preview_scene = scene_list.current_preview_scene.map(|s| s.name);
+    let studio_mode_enabled = client.ui().studio_mode_enabled().await.unwrap_or(false);
+    let (transitions, current_transition) = match client.transitions().list().await {
+        Ok(list) => (
+            list.transitions.into_iter().map(|t| t.id.name).collect(),
+            list.current_scene_transition.map(|t| t.name),
+        ),
+        Err(_) => (Vec::new(), None),
+    };
+    let active_edit_scene = resolve_active_edit_scene(
+        studio_mode_enabled,
+        program_scene.as_deref(),
+        preview_scene.as_deref(),
+    );
+    let scene_items = match active_edit_scene.as_deref() {
+        Some(name) => fetch_scene_items(client, name).await,
+        None => Vec::new(),
+    };
+    let audio_inputs = fetch_audio_inputs(client, program_scene.as_deref()).await;
+    let (scene_collections, current_scene_collection) = match client.scene_collections().list().await
+    {
+        Ok(list) => (list.collections, Some(list.current)),
+        Err(_) => (Vec::new(), None),
+    };
+    Ok(ConnectedState {
+        scenes,
+        program_scene,
+        preview_scene,
+        studio_mode_enabled,
+        transitions,
+        current_transition,
+        active_edit_scene,
+        scene_items,
+        audio_inputs,
+        scene_collections,
+        current_scene_collection,
+    })
+}
+
+fn apply_connected_state(s: &mut ObsStateSnapshot, loaded: ConnectedState) {
+    s.scenes = loaded.scenes;
+    s.program_scene = loaded.program_scene;
+    s.preview_scene = loaded.preview_scene;
+    s.studio_mode_enabled = loaded.studio_mode_enabled;
+    s.transitions = loaded.transitions;
+    s.current_transition = loaded.current_transition;
+    s.active_edit_scene = loaded.active_edit_scene;
+    s.scene_items = loaded.scene_items;
+    s.audio_inputs = loaded.audio_inputs;
+    s.scene_collections = loaded.scene_collections;
+    s.current_scene_collection = loaded.current_scene_collection;
 }
 
 async fn fetch_scene_items(client: &obws::Client, scene_name: &str) -> Vec<ObsSceneItem> {
