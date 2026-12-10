@@ -64,6 +64,10 @@ struct MockObsState {
     password: Option<String>,
     scenes: Vec<(String, u32)>,
     program_scene: String,
+    preview_scene: Option<String>,
+    studio_mode_enabled: bool,
+    transitions: Vec<String>,
+    current_transition: String,
 }
 
 struct MockObsServer {
@@ -95,7 +99,80 @@ impl MockObsServer {
         }));
     }
 
+    fn emit_studio_mode_changed(&self, enabled: bool) {
+        let mut st = self.state.lock().unwrap();
+        st.studio_mode_enabled = enabled;
+        if !enabled {
+            st.preview_scene = None;
+        } else if st.preview_scene.is_none() {
+            st.preview_scene = Some(st.program_scene.clone());
+        }
+        let _ = self.event_tx.send(json!({
+            "op": 5,
+            "d": {
+                "eventType": "StudioModeStateChanged",
+                "eventIntent": 1024,
+                "eventData": {
+                    "studioModeEnabled": enabled,
+                }
+            }
+        }));
+    }
+
+    fn emit_preview_scene_changed(&self, scene_name: &str) {
+        let mut st = self.state.lock().unwrap();
+        st.preview_scene = Some(scene_name.to_string());
+        let idx = st
+            .scenes
+            .iter()
+            .find(|(n, _)| n == scene_name)
+            .map(|(_, i)| *i)
+            .unwrap_or(0);
+        let _ = self.event_tx.send(json!({
+            "op": 5,
+            "d": {
+                "eventType": "CurrentPreviewSceneChanged",
+                "eventIntent": 4,
+                "eventData": {
+                    "sceneName": scene_name,
+                    "sceneUuid": format!("00000000-0000-0000-0000-{idx:012}"),
+                }
+            }
+        }));
+    }
+
+    fn emit_transition_changed(&self, transition_name: &str) {
+        let mut st = self.state.lock().unwrap();
+        st.current_transition = transition_name.to_string();
+        let idx = st
+            .transitions
+            .iter()
+            .position(|t| t == transition_name)
+            .unwrap_or(0);
+        let _ = self.event_tx.send(json!({
+            "op": 5,
+            "d": {
+                "eventType": "CurrentSceneTransitionChanged",
+                "eventIntent": 16,
+                "eventData": {
+                    "transitionName": transition_name,
+                    "transitionUuid": format!("11111111-0000-0000-0000-{idx:012}"),
+                }
+            }
+        }));
+    }
+
     async fn start(password: Option<&str>, scenes: Vec<&str>, program_scene: &str) -> Self {
+        Self::start_with_studio(password, scenes, program_scene, false, None).await
+    }
+
+    async fn start_with_studio(
+        password: Option<&str>,
+        scenes: Vec<&str>,
+        program_scene: &str,
+        studio_mode_enabled: bool,
+        preview_scene: Option<&str>,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let state = Arc::new(Mutex::new(MockObsState {
@@ -106,6 +183,10 @@ impl MockObsServer {
                 .map(|(i, s)| (s.to_string(), i as u32))
                 .collect(),
             program_scene: program_scene.to_string(),
+            preview_scene: preview_scene.map(str::to_string),
+            studio_mode_enabled,
+            transitions: vec!["Cut".into(), "Fade".into(), "Stinger".into()],
+            current_transition: "Fade".into(),
         }));
         let (event_tx, _) = broadcast::channel(32);
 
@@ -214,16 +295,126 @@ impl MockObsServer {
                                                             })
                                                         }).collect();
                                                         let prog_idx = st.scenes.iter().find(|(n, _)| n == &st.program_scene).map(|(_, i)| *i).unwrap_or(0);
+                                                        let preview_name = if st.studio_mode_enabled {
+                                                            st.preview_scene.clone()
+                                                        } else {
+                                                            None
+                                                        };
+                                                        let preview_uuid = preview_name.as_ref().map(|p| {
+                                                            let p_idx = st.scenes.iter().find(|(n, _)| n == p).map(|(_, i)| *i).unwrap_or(0);
+                                                            json!(format!("00000000-0000-0000-0000-{p_idx:012}"))
+                                                        }).unwrap_or(Value::Null);
                                                         (
                                                             Some(json!({
                                                                 "currentProgramSceneName": st.program_scene,
                                                                 "currentProgramSceneUuid": format!("00000000-0000-0000-0000-{prog_idx:012}"),
-                                                                "currentPreviewSceneName": Value::Null,
-                                                                "currentPreviewSceneUuid": Value::Null,
+                                                                "currentPreviewSceneName": preview_name,
+                                                                "currentPreviewSceneUuid": preview_uuid,
                                                                 "scenes": scenes_json,
                                                             })),
                                                             None,
                                                         )
+                                                    }
+                                                    "GetStudioModeEnabled" => (
+                                                        Some(json!({
+                                                            "studioModeEnabled": st.studio_mode_enabled,
+                                                        })),
+                                                        None,
+                                                    ),
+                                                    "SetStudioModeEnabled" => {
+                                                        let enabled = v["d"]["requestData"]["studioModeEnabled"].as_bool().unwrap_or(false);
+                                                        st.studio_mode_enabled = enabled;
+                                                        if !enabled {
+                                                            st.preview_scene = None;
+                                                        } else if st.preview_scene.is_none() {
+                                                            st.preview_scene = Some(st.program_scene.clone());
+                                                        }
+                                                        let evt = json!({
+                                                            "op": 5,
+                                                            "d": {
+                                                                "eventType": "StudioModeStateChanged",
+                                                                "eventIntent": 1024,
+                                                                "eventData": {
+                                                                    "studioModeEnabled": enabled,
+                                                                }
+                                                            }
+                                                        });
+                                                        (None, Some(evt))
+                                                    }
+                                                    "SetCurrentPreviewScene" => {
+                                                        let target = v["d"]["requestData"]["sceneName"].as_str().unwrap().to_string();
+                                                        st.preview_scene = Some(target.clone());
+                                                        let target_idx = st.scenes.iter().find(|(n, _)| n == &target).map(|(_, i)| *i).unwrap_or(0);
+                                                        let evt = json!({
+                                                            "op": 5,
+                                                            "d": {
+                                                                "eventType": "CurrentPreviewSceneChanged",
+                                                                "eventIntent": 4,
+                                                                "eventData": {
+                                                                    "sceneName": target,
+                                                                    "sceneUuid": format!("00000000-0000-0000-0000-{target_idx:012}"),
+                                                                }
+                                                            }
+                                                        });
+                                                        (None, Some(evt))
+                                                    }
+                                                    "GetSceneTransitionList" => {
+                                                        let curr_idx = st.transitions.iter().position(|t| t == &st.current_transition).unwrap_or(0);
+                                                        let transitions_json: Vec<Value> = st.transitions.iter().enumerate().map(|(i, name)| {
+                                                            json!({
+                                                                "transitionName": name,
+                                                                "transitionUuid": format!("11111111-0000-0000-0000-{i:012}"),
+                                                                "transitionKind": if name == "Cut" { "cut_transition" } else { "fade_transition" },
+                                                                "transitionFixed": name == "Cut",
+                                                                "transitionConfigurable": false,
+                                                            })
+                                                        }).collect();
+                                                        (
+                                                            Some(json!({
+                                                                "currentSceneTransitionName": st.current_transition,
+                                                                "currentSceneTransitionUuid": format!("11111111-0000-0000-0000-{curr_idx:012}"),
+                                                                "currentSceneTransitionKind": "fade_transition",
+                                                                "transitions": transitions_json,
+                                                            })),
+                                                            None,
+                                                        )
+                                                    }
+                                                    "SetCurrentSceneTransition" => {
+                                                        let target = v["d"]["requestData"]["transitionName"].as_str().unwrap().to_string();
+                                                        st.current_transition = target.clone();
+                                                        let idx = st.transitions.iter().position(|t| t == &target).unwrap_or(0);
+                                                        let evt = json!({
+                                                            "op": 5,
+                                                            "d": {
+                                                                "eventType": "CurrentSceneTransitionChanged",
+                                                                "eventIntent": 16,
+                                                                "eventData": {
+                                                                    "transitionName": target,
+                                                                    "transitionUuid": format!("11111111-0000-0000-0000-{idx:012}"),
+                                                                }
+                                                            }
+                                                        });
+                                                        (None, Some(evt))
+                                                    }
+                                                    "TriggerStudioModeTransition" => {
+                                                        if let Some(preview) = st.preview_scene.clone() {
+                                                            st.program_scene = preview.clone();
+                                                            let target_idx = st.scenes.iter().find(|(n, _)| n == &preview).map(|(_, i)| *i).unwrap_or(0);
+                                                            let evt = json!({
+                                                                "op": 5,
+                                                                "d": {
+                                                                    "eventType": "CurrentProgramSceneChanged",
+                                                                    "eventIntent": 4,
+                                                                    "eventData": {
+                                                                        "sceneName": preview,
+                                                                        "sceneUuid": format!("00000000-0000-0000-0000-{target_idx:012}"),
+                                                                    }
+                                                                }
+                                                            });
+                                                            (None, Some(evt))
+                                                        } else {
+                                                            (None, None)
+                                                        }
                                                     }
                                                     "SetCurrentProgramScene" => {
                                                         let target = v["d"]["requestData"]["sceneName"].as_str().unwrap().to_string();
@@ -416,4 +607,115 @@ async fn disconnect_clears_session_and_emits_disconnected() {
         .wait_for(|s| s.status == ConnectionStatus::Disconnected && s.scenes.is_empty())
         .await;
     assert_eq!(snap.program_scene, None);
+}
+
+#[tokio::test]
+async fn connects_and_loads_studio_mode_preview_and_transitions() {
+    let server = MockObsServer::start_with_studio(
+        None,
+        vec!["Camera 1", "Slides", "Break"],
+        "Slides",
+        true,
+        Some("Camera 1"),
+    )
+    .await;
+    let listener = RecordingListener::new();
+    let controller = ObsController::new(Box::new(ListenerBridge(listener.clone())));
+
+    controller.connect(server.addr.ip().to_string(), server.addr.port(), None);
+
+    let snap = listener
+        .wait_for(|s| s.status == ConnectionStatus::Connected)
+        .await;
+
+    assert!(snap.studio_mode_enabled);
+    assert_eq!(snap.program_scene.as_deref(), Some("Slides"));
+    assert_eq!(snap.preview_scene.as_deref(), Some("Camera 1"));
+    assert_eq!(snap.transitions, vec!["Cut", "Fade", "Stinger"]);
+    assert_eq!(snap.current_transition.as_deref(), Some("Fade"));
+}
+
+#[tokio::test]
+async fn toggle_studio_mode_select_preview_and_trigger_take() {
+    let server = MockObsServer::start(None, vec!["Camera 1", "Slides", "Break"], "Slides").await;
+    let listener = RecordingListener::new();
+    let controller = ObsController::new(Box::new(ListenerBridge(listener.clone())));
+
+    controller.connect(server.addr.ip().to_string(), server.addr.port(), None);
+    let initial = listener
+        .wait_for(|s| s.status == ConnectionStatus::Connected)
+        .await;
+    assert!(!initial.studio_mode_enabled);
+
+    controller.set_studio_mode_enabled(true);
+    let studio_on = listener.wait_for(|s| s.studio_mode_enabled).await;
+    assert!(studio_on.studio_mode_enabled);
+
+    controller.set_preview_scene("Break".into());
+    let previewed = listener
+        .wait_for(|s| s.preview_scene.as_deref() == Some("Break"))
+        .await;
+    assert_eq!(previewed.program_scene.as_deref(), Some("Slides"));
+
+    controller.trigger_take();
+    let taken = listener
+        .wait_for(|s| s.program_scene.as_deref() == Some("Break"))
+        .await;
+    assert_eq!(taken.preview_scene.as_deref(), Some("Break"));
+
+    controller.set_studio_mode_enabled(false);
+    let studio_off = listener.wait_for(|s| !s.studio_mode_enabled).await;
+    assert_eq!(studio_off.preview_scene, None);
+}
+
+#[tokio::test]
+async fn set_transition_updates_current_transition() {
+    let server = MockObsServer::start_with_studio(
+        None,
+        vec!["Camera 1", "Slides"],
+        "Slides",
+        true,
+        Some("Camera 1"),
+    )
+    .await;
+    let listener = RecordingListener::new();
+    let controller = ObsController::new(Box::new(ListenerBridge(listener.clone())));
+
+    controller.connect(server.addr.ip().to_string(), server.addr.port(), None);
+    listener
+        .wait_for(|s| s.status == ConnectionStatus::Connected)
+        .await;
+
+    controller.set_transition("Cut".into());
+    let snap = listener
+        .wait_for(|s| s.current_transition.as_deref() == Some("Cut"))
+        .await;
+    assert_eq!(snap.transitions, vec!["Cut", "Fade", "Stinger"]);
+}
+
+#[tokio::test]
+async fn remote_studio_mode_preview_and_transition_events_update_snapshot() {
+    let server = MockObsServer::start(None, vec!["Camera 1", "Slides", "Break"], "Slides").await;
+    let listener = RecordingListener::new();
+    let controller = ObsController::new(Box::new(ListenerBridge(listener.clone())));
+
+    controller.connect(server.addr.ip().to_string(), server.addr.port(), None);
+    listener
+        .wait_for(|s| s.status == ConnectionStatus::Connected)
+        .await;
+
+    server.emit_studio_mode_changed(true);
+    listener.wait_for(|s| s.studio_mode_enabled).await;
+
+    server.emit_preview_scene_changed("Camera 1");
+    listener
+        .wait_for(|s| s.preview_scene.as_deref() == Some("Camera 1"))
+        .await;
+
+    server.emit_transition_changed("Stinger");
+    let snap = listener
+        .wait_for(|s| s.current_transition.as_deref() == Some("Stinger"))
+        .await;
+    assert!(snap.studio_mode_enabled);
+    assert_eq!(snap.preview_scene.as_deref(), Some("Camera 1"));
 }
