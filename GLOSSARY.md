@@ -46,6 +46,9 @@ The visual effect configured in OBS Studio (such as Cut, Fade, or Stinger) used 
 An instance of a source or group placed inside a **Scene** (or inside a nested group), with its own visibility state.
 _Avoid_: Layer, Widget
 
+**Slide Show**:
+An OBS **Image Slide Show** source (`slideshow` / `slideshow_v2`) whose slides can be stepped via `Previous`, `Next`, and `Restart` without laptop window focus.
+
 **Audio Input**:
 An OBS audio source with mute, volume (dB), and peak-meter levels, either global to the **Scene Collection** or scoped to specific **Scenes**.
 _Avoid_: Channel, Track
