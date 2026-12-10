@@ -23,6 +23,7 @@ android {
             }
         }
         release {
+            signingConfig = signingConfigs.getByName("debug")
             ndk {
                 abiFilters += "arm64-v8a"
             }
