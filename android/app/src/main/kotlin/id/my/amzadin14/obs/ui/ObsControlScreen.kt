@@ -66,12 +66,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import uniffi.obs_core.ObsAudioMeter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,9 +97,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.currentStateAsState
 import id.my.amzadin14.obs.data.PreviewFrames
 import id.my.amzadin14.obs.ui.theme.LocalBroadcastColors
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
@@ -115,12 +120,17 @@ enum class DeckTab(
 @Composable
 fun ObsControlScreen(
     state: ObsStateSnapshot,
+    audioMetersFlow: StateFlow<Map<String, ObsAudioMeter>>,
     onConnect: (host: String, port: Int, password: String?) -> Unit,
     onDisconnect: () -> Unit,
     onSelectScene: (String) -> Unit,
     onToggleStudioMode: (Boolean) -> Unit,
     onTriggerTake: () -> Unit,
     onSelectTransition: (String) -> Unit,
+    onSetInputMuted: (inputName: String, muted: Boolean) -> Unit,
+    onSetInputVolume: (inputName: String, faderPos: Float) -> Unit,
+    onFinishInputVolumeDrag: (inputName: String) -> Unit,
+    onSetAudioMetersEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     previewFrames: PreviewFrames = PreviewFrames(),
     onSetPreviewPolling: (enabled: Boolean, intervalMs: Int, width: Int, height: Int) -> Unit = { _, _, _, _ -> },
@@ -132,12 +142,31 @@ fun ObsControlScreen(
     val isConnected = state.status == ConnectionStatus.CONNECTED
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val lifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
-    val isForeground = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
-    val shouldPollPreview = isConnected && previewExpanded && isForeground
+    var isForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isForeground = true
+                Lifecycle.Event.ON_STOP -> isForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
+    val shouldPollPreview = isConnected && previewExpanded && isForeground
     LaunchedEffect(shouldPollPreview) {
         onSetPreviewPolling(shouldPollPreview, 1000, 640, 360)
+    }
+
+    LaunchedEffect(selectedTab, isForeground, state.status) {
+        val active = selectedTab == DeckTab.Mixer &&
+            isForeground &&
+            state.status == ConnectionStatus.CONNECTED
+        onSetAudioMetersEnabled(active)
     }
 
     Scaffold(
@@ -240,9 +269,13 @@ fun ObsControlScreen(
                         title = "Sources",
                         subtitle = "Scene Item toggles will appear here.",
                     )
-                    DeckTab.Mixer -> PlaceholderPane(
-                        title = "Audio Mixer",
-                        subtitle = "Audio Input faders and peak meters will appear here.",
+                    DeckTab.Mixer -> AudioMixerPane(
+                        state = state,
+                        audioMetersFlow = audioMetersFlow,
+                        onOpenConnect = { showConnectDialog = true },
+                        onSetInputMuted = onSetInputMuted,
+                        onSetInputVolume = onSetInputVolume,
+                        onFinishInputVolumeDrag = onFinishInputVolumeDrag,
                     )
                 }
             }
@@ -854,7 +887,7 @@ private fun SceneTile(
 }
 
 @Composable
-private fun ConnectionEmptyState(
+internal fun ConnectionEmptyState(
     state: ObsStateSnapshot,
     onOpenConnect: () -> Unit,
 ) {
@@ -944,7 +977,7 @@ private fun ConnectionEmptyState(
 }
 
 @Composable
-private fun PlaceholderPane(
+internal fun PlaceholderPane(
     title: String,
     subtitle: String,
 ) {
@@ -1068,13 +1101,19 @@ private fun ConnectedPreview() {
                 studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
@@ -1095,13 +1134,19 @@ private fun StudioModePreview() {
                 studioModeEnabled = true,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
@@ -1122,13 +1167,19 @@ private fun CollapsedPreview() {
                 studioModeEnabled = true,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
             initialPreviewExpanded = false,
         )
     }
@@ -1150,13 +1201,19 @@ private fun DisconnectedPreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
@@ -1176,13 +1233,19 @@ private fun ConnectingPreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
@@ -1203,13 +1266,19 @@ private fun AuthFailedPreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }

@@ -21,6 +21,7 @@ class MainActivity : ComponentActivity() {
                 ObsControlScreen(
                     state = state,
                     previewFrames = previewFrames,
+                    audioMetersFlow = repository.audioMeters,
                     onConnect = repository::connect,
                     onDisconnect = repository::disconnect,
                     onSelectScene = { sceneName ->
@@ -34,6 +35,10 @@ class MainActivity : ComponentActivity() {
                     onTriggerTake = repository::triggerTake,
                     onSelectTransition = repository::setTransition,
                     onSetPreviewPolling = repository::setPreviewPolling,
+                    onSetInputMuted = repository::setInputMuted,
+                    onSetInputVolume = repository::setInputVolume,
+                    onFinishInputVolumeDrag = repository::finishInputVolumeDrag,
+                    onSetAudioMetersEnabled = repository::setAudioMetersEnabled,
                 )
             }
         }

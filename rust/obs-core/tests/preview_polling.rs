@@ -88,6 +88,8 @@ impl ObsEventListener for ListenerBridge {
         self.0.frames.lock().unwrap().push(frame);
         self.0.frame_notify.notify_waiters();
     }
+
+    fn on_audio_meters(&self, _meters: Vec<obs_core::ObsAudioMeter>) {}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
