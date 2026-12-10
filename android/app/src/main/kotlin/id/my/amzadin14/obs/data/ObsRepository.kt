@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.update
 import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsController
 import uniffi.obs_core.ObsEventListener
+import uniffi.obs_core.ObsSceneItemKind
 import uniffi.obs_core.ObsStateSnapshot
 
 interface ObsRepository {
@@ -18,6 +19,7 @@ interface ObsRepository {
     fun setStudioModeEnabled(enabled: Boolean)
     fun triggerTake()
     fun setTransition(transitionName: String)
+    fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean)
 }
 
 class RustObsRepository : ObsRepository {
@@ -32,6 +34,8 @@ class RustObsRepository : ObsRepository {
             studioModeEnabled = false,
             transitions = emptyList(),
             currentTransition = null,
+            activeEditScene = null,
+            sceneItems = emptyList(),
         )
     )
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
@@ -69,6 +73,10 @@ class RustObsRepository : ObsRepository {
     override fun setTransition(transitionName: String) {
         controller.setTransition(transitionName)
     }
+
+    override fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean) {
+        controller.setSceneItemEnabled(sceneName, itemId, enabled)
+    }
 }
 
 class FakeObsRepository(
@@ -102,23 +110,37 @@ class FakeObsRepository(
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                activeEditScene = null,
+                sceneItems = emptyList(),
             )
         }
     }
 
     override fun setProgramScene(sceneName: String) {
-        _state.update { it.copy(programScene = sceneName) }
+        _state.update {
+            it.copy(
+                programScene = sceneName,
+                activeEditScene = if (it.studioModeEnabled) it.activeEditScene else sceneName,
+            )
+        }
     }
 
     override fun setPreviewScene(sceneName: String) {
-        _state.update { it.copy(previewScene = sceneName) }
+        _state.update {
+            it.copy(
+                previewScene = sceneName,
+                activeEditScene = if (it.studioModeEnabled) sceneName else it.activeEditScene,
+            )
+        }
     }
 
     override fun setStudioModeEnabled(enabled: Boolean) {
         _state.update {
+            val nextPreview = if (enabled) it.previewScene ?: it.programScene else null
             it.copy(
                 studioModeEnabled = enabled,
-                previewScene = if (enabled) it.previewScene ?: it.programScene else null,
+                previewScene = nextPreview,
+                activeEditScene = if (enabled) nextPreview else it.programScene,
             )
         }
     }
@@ -131,5 +153,26 @@ class FakeObsRepository(
 
     override fun setTransition(transitionName: String) {
         _state.update { it.copy(currentTransition = transitionName) }
+    }
+
+    override fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean) {
+        _state.update { current ->
+            val updatedItems = current.sceneItems.map { item ->
+                when {
+                    current.activeEditScene == sceneName && item.id == itemId -> {
+                        item.copy(enabled = enabled)
+                    }
+                    item.kind == ObsSceneItemKind.GROUP && item.sourceName == sceneName -> {
+                        item.copy(
+                            children = item.children.map { child ->
+                                if (child.id == itemId) child.copy(enabled = enabled) else child
+                            }
+                        )
+                    }
+                    else -> item
+                }
+            }
+            current.copy(sceneItems = updatedItems)
+        }
     }
 }

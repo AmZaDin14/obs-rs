@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
                     onToggleStudioMode = repository::setStudioModeEnabled,
                     onTriggerTake = repository::triggerTake,
                     onSelectTransition = repository::setTransition,
+                    onSetSceneItemEnabled = repository::setSceneItemEnabled,
                 )
             }
         }

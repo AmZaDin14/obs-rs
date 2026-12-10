@@ -6,6 +6,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsScene
+import uniffi.obs_core.ObsSceneItem
+import uniffi.obs_core.ObsSceneItemKind
 import uniffi.obs_core.ObsStateSnapshot
 
 class FakeObsRepositoryTest {
@@ -25,6 +27,8 @@ class FakeObsRepositoryTest {
                 studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade"),
                 currentTransition = "Fade",
+                activeEditScene = "Camera 1",
+                sceneItems = emptyList(),
             )
         )
 
@@ -50,6 +54,8 @@ class FakeObsRepositoryTest {
                 studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                activeEditScene = "Camera 1",
+                sceneItems = emptyList(),
             )
         )
 
@@ -85,6 +91,8 @@ class FakeObsRepositoryTest {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                activeEditScene = null,
+                sceneItems = emptyList(),
             )
         )
 
@@ -95,5 +103,59 @@ class FakeObsRepositoryTest {
 
         repo.disconnect()
         assertEquals(ConnectionStatus.DISCONNECTED, repo.state.first().status)
+    }
+
+    @Test
+    fun setSceneItemEnabledUpdatesTopLevelAndGroupChild() = runTest {
+        val repo = FakeObsRepository(
+            ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "127.0.0.1:4455",
+                errorMessage = null,
+                scenes = listOf(ObsScene("Slides", 0u)),
+                programScene = "Slides",
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = listOf("Fade"),
+                currentTransition = "Fade",
+                activeEditScene = "Slides",
+                sceneItems = listOf(
+                    ObsSceneItem(
+                        id = 1L,
+                        index = 0u,
+                        sourceName = "Slide Deck",
+                        kind = ObsSceneItemKind.INPUT,
+                        inputKind = "window_capture",
+                        enabled = true,
+                        children = emptyList(),
+                    ),
+                    ObsSceneItem(
+                        id = 2L,
+                        index = 1u,
+                        sourceName = "Lower Thirds",
+                        kind = ObsSceneItemKind.GROUP,
+                        inputKind = null,
+                        enabled = true,
+                        children = listOf(
+                            ObsSceneItem(
+                                id = 101L,
+                                index = 0u,
+                                sourceName = "Speaker Name",
+                                kind = ObsSceneItemKind.INPUT,
+                                inputKind = "text_ft2_source_v2",
+                                enabled = false,
+                                children = emptyList(),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        )
+
+        repo.setSceneItemEnabled("Slides", 1L, false)
+        assertEquals(false, repo.state.first().sceneItems[0].enabled)
+
+        repo.setSceneItemEnabled("Lower Thirds", 101L, true)
+        assertEquals(true, repo.state.first().sceneItems[1].children[0].enabled)
     }
 }
