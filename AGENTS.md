@@ -11,3 +11,9 @@ Default five canonical roles (`needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+### Build, check & review
+
+- Verification gate (Rust clippy/tests, `ADR-0002`/`GLOSSARY.md` checks, UniFFI build, Android unit tests & lint): `./scripts/check.sh`
+- Compose visual previews: start `android sidecar run compose-preview` if not running, then `android preview render`
+- Review standards: `CODING_STANDARDS.md`

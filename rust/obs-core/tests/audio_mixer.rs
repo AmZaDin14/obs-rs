@@ -750,11 +750,12 @@ async fn meter_subscription_gates_on_mixer_visibility_and_emits_on_dedicated_cal
     controller.set_audio_meters_enabled(false);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     loop {
-        let st = server.state.lock().unwrap();
-        if st.subscriptions.len() >= 3 && (st.subscriptions.last().unwrap() & INPUT_VOLUME_METERS_BIT) == 0 {
-            break;
+        {
+            let st = server.state.lock().unwrap();
+            if st.subscriptions.len() >= 3 && (st.subscriptions.last().unwrap() & INPUT_VOLUME_METERS_BIT) == 0 {
+                break;
+            }
         }
-        drop(st);
         assert!(tokio::time::Instant::now() < deadline, "timed out waiting for Reidentify disable");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
