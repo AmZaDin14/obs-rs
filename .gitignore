@@ -8,6 +8,7 @@ target/
 /android/build/
 /android/*/build/
 /android/local.properties
+/android/keystore.properties
 /android/.idea/
 /android/*.iml
 *.apk
@@ -22,6 +23,10 @@ target/
 /android/app/src/debug/jniLibs/
 /android/app/src/main/java/uniffi/
 /android/app/src/main/kotlin/uniffi/
+
+# Local planning & scratch tracker
+/.scratch/
+/PLAN.md
 
 # OS / Editor
 .DS_Store
