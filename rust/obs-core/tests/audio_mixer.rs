@@ -64,6 +64,8 @@ impl ObsEventListener for ListenerBridge {
         self.0.meters.lock().unwrap().push(meters);
         self.0.notify.notify_waiters();
     }
+
+    fn on_preview_frame(&self, _frame: obs_core::ObsPreviewFrame) {}
 }
 
 #[derive(Clone)]

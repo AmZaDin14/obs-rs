@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             ObsControlTheme {
                 val state by repository.state.collectAsStateWithLifecycle()
+                val previewFrames by repository.previewFrames.collectAsStateWithLifecycle()
                 val hosts by hostStore.hosts.collectAsStateWithLifecycle()
                 var activeHostId by rememberSaveable { mutableStateOf<String?>(null) }
                 var autoConnectTriggered by rememberSaveable { mutableStateOf(false) }
@@ -39,9 +40,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-
                 ObsControlScreen(
                     state = state,
+                    previewFrames = previewFrames,
                     audioMetersFlow = repository.audioMeters,
                     hosts = hosts,
                     activeHostId = activeHostId,
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
                     onToggleStudioMode = repository::setStudioModeEnabled,
                     onTriggerTake = repository::triggerTake,
                     onSelectTransition = repository::setTransition,
+                    onSetPreviewPolling = repository::setPreviewPolling,
                     onSetInputMuted = repository::setInputMuted,
                     onSetInputVolume = repository::setInputVolume,
                     onFinishInputVolumeDrag = repository::finishInputVolumeDrag,

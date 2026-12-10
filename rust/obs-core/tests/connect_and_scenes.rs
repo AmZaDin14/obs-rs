@@ -59,6 +59,8 @@ impl ObsEventListener for ListenerBridge {
         self.0.notify.notify_waiters();
     }
 
+    fn on_preview_frame(&self, _frame: obs_core::ObsPreviewFrame) {}
+
     fn on_audio_meters(&self, _meters: Vec<obs_core::ObsAudioMeter>) {}
 }
 
