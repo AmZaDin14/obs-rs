@@ -4,9 +4,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlin.math.cbrt
-import kotlin.math.log10
-import kotlin.math.pow
 import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsAudioMeter
 import uniffi.obs_core.ObsController
@@ -308,9 +305,8 @@ class FakeObsRepository(
     }
 
     override fun setInputVolume(inputName: String, faderPos: Float) {
-        val clamped = faderPos.coerceIn(0f, 1f)
-        val mul = clamped.pow(3)
-        val db = if (mul <= 0f) Float.NEGATIVE_INFINITY else 20f * log10(mul)
+        val mul = ObsAudioMath.faderPosToMul(faderPos)
+        val db = ObsAudioMath.mulToDb(mul)
         _state.update { snap ->
             snap.copy(
                 audioInputs = snap.audioInputs.map { inp ->

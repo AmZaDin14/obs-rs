@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.my.amzadin14.obs.data.ThemeOverride
 import id.my.amzadin14.obs.ui.ObsControlScreen
+import id.my.amzadin14.obs.ui.ObsDeckActions
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
 import uniffi.obs_core.ConnectionStatus
 
@@ -78,46 +79,48 @@ class MainActivity : ComponentActivity() {
                     activeHostId = activeHostId,
                     settings = settings,
                     keepAwakeActive = keepAwakeActive,
-                    onToggleKeepAwake = { manualKeepAwakeOverride = !keepAwakeActive },
-                    onUpdateSettings = settingsStore::update,
-                    onSelectSceneCollection = repository::setSceneCollection,
-                    onSelectHost = { host ->
-                        activeHostId = host.id
-                        repository.connect(host.address, host.port, host.password)
-                    },
-                    onSaveAndConnectHost = { host ->
-                        hostStore.upsertHost(host)
-                        activeHostId = host.id
-                        repository.connect(host.address, host.port, host.password)
-                    },
-                    onDeleteHost = { host ->
-                        if (activeHostId == host.id) {
+                    actions = ObsDeckActions(
+                        onToggleKeepAwake = { manualKeepAwakeOverride = !keepAwakeActive },
+                        onUpdateSettings = settingsStore::update,
+                        onSelectSceneCollection = repository::setSceneCollection,
+                        onSelectHost = { host ->
+                            activeHostId = host.id
+                            repository.connect(host.address, host.port, host.password)
+                        },
+                        onSaveAndConnectHost = { host ->
+                            hostStore.upsertHost(host)
+                            activeHostId = host.id
+                            repository.connect(host.address, host.port, host.password)
+                        },
+                        onDeleteHost = { host ->
+                            if (activeHostId == host.id) {
+                                activeHostId = null
+                                repository.disconnect()
+                            }
+                            hostStore.deleteHost(host.id)
+                        },
+                        onDisconnect = {
                             activeHostId = null
                             repository.disconnect()
-                        }
-                        hostStore.deleteHost(host.id)
-                    },
-                    onDisconnect = {
-                        activeHostId = null
-                        repository.disconnect()
-                    },
-                    onSelectScene = { sceneName ->
-                        if (state.studioModeEnabled) {
-                            repository.setPreviewScene(sceneName)
-                        } else {
-                            repository.setProgramScene(sceneName)
-                        }
-                    },
-                    onToggleStudioMode = repository::setStudioModeEnabled,
-                    onTriggerTake = repository::triggerTake,
-                    onSelectTransition = repository::setTransition,
-                    onSetPreviewPolling = repository::setPreviewPolling,
-                    onSetSceneItemEnabled = repository::setSceneItemEnabled,
-                    onSetInputMuted = repository::setInputMuted,
-                    onSetInputVolume = repository::setInputVolume,
-                    onFinishInputVolumeDrag = repository::finishInputVolumeDrag,
-                    onSetAudioMetersEnabled = repository::setAudioMetersEnabled,
-                    onParseObswsUri = repository::parseObswsUri,
+                        },
+                        onSelectScene = { sceneName ->
+                            if (state.studioModeEnabled) {
+                                repository.setPreviewScene(sceneName)
+                            } else {
+                                repository.setProgramScene(sceneName)
+                            }
+                        },
+                        onToggleStudioMode = repository::setStudioModeEnabled,
+                        onTriggerTake = repository::triggerTake,
+                        onSelectTransition = repository::setTransition,
+                        onSetPreviewPolling = repository::setPreviewPolling,
+                        onSetSceneItemEnabled = repository::setSceneItemEnabled,
+                        onSetInputMuted = repository::setInputMuted,
+                        onSetInputVolume = repository::setInputVolume,
+                        onFinishInputVolumeDrag = repository::finishInputVolumeDrag,
+                        onSetAudioMetersEnabled = repository::setAudioMetersEnabled,
+                        onParseObswsUri = repository::parseObswsUri,
+                    ),
                 )
             }
         }
