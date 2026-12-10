@@ -1,3 +1,6 @@
+mod uri;
+pub use uri::{parse_obsws_uri, parse_obsws_uri_str, ObsUriError, ObsWsUri};
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -102,7 +105,6 @@ struct VolumeDragState {
 
 struct ActiveSession {
     client: Arc<obws::Client>,
-    task: JoinHandle<()>,
 }
 
 #[derive(uniffi::Object)]
@@ -172,68 +174,102 @@ impl ObsController {
         let meters_enabled = self.meters_enabled.clone();
 
         let handle = self.runtime.as_ref().unwrap().spawn(async move {
-            let client = match obws::Client::connect(&host, port, password.as_deref()).await {
-                Ok(c) => c,
-                Err(err) => {
-                    let status = if is_auth_error(&err) {
-                        ConnectionStatus::AuthFailed
-                    } else {
-                        ConnectionStatus::Disconnected
-                    };
-                    let mut guard = snapshot.lock().unwrap();
-                    guard.status = status;
-                    guard.error_message = Some(err.to_string());
-                    let snap = guard.clone();
-                    drop(guard);
-                    listener.on_state_snapshot(snap);
-                    return;
+            const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
+            const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+            let mut is_reconnect = false;
+            let mut backoff = INITIAL_BACKOFF;
+
+            loop {
+                if is_reconnect {
+                    tokio::time::sleep(backoff).await;
                 }
-            };
 
-            let scene_list = match client.scenes().list().await {
-                Ok(list) => list,
-                Err(err) => {
-                    let mut guard = snapshot.lock().unwrap();
-                    guard.status = ConnectionStatus::Disconnected;
-                    guard.error_message = Some(err.to_string());
-                    let snap = guard.clone();
-                    drop(guard);
-                    listener.on_state_snapshot(snap);
-                    return;
+                let client = match obws::Client::connect(&host, port, password.as_deref()).await {
+                    Ok(c) => c,
+                    Err(err) => {
+                        if is_auth_error(&err) {
+                            emit_snapshot(&listener, &snapshot, |s| {
+                                s.status = ConnectionStatus::AuthFailed;
+                                s.error_message = Some(err.to_string());
+                            });
+                            return;
+                        }
+                        if !is_reconnect {
+                            emit_snapshot(&listener, &snapshot, |s| {
+                                s.status = ConnectionStatus::Disconnected;
+                                s.error_message = Some(err.to_string());
+                            });
+                            return;
+                        }
+                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                        continue;
+                    }
+                };
+
+                let scene_list = match client.scenes().list().await {
+                    Ok(list) => list,
+                    Err(err) => {
+                        if !is_reconnect {
+                            emit_snapshot(&listener, &snapshot, |s| {
+                                s.status = ConnectionStatus::Disconnected;
+                                s.error_message = Some(err.to_string());
+                            });
+                            return;
+                        }
+                        backoff = (backoff * 2).min(MAX_BACKOFF);
+                        continue;
+                    }
+                };
+
+                let scenes: Vec<ObsScene> = scene_list
+                    .scenes
+                    .into_iter()
+                    .map(|s| ObsScene {
+                        name: s.id.name,
+                        index: s.index as u32,
+                    })
+                    .collect();
+                let program_scene = scene_list.current_program_scene.map(|s| s.name);
+                let preview_scene = scene_list.current_preview_scene.map(|s| s.name);
+                let studio_mode_enabled = client.ui().studio_mode_enabled().await.unwrap_or(false);
+                let (transitions, current_transition) = match client.transitions().list().await {
+                    Ok(list) => (
+                        list.transitions.into_iter().map(|t| t.id.name).collect(),
+                        list.current_scene_transition.map(|t| t.name),
+                    ),
+                    Err(_) => (Vec::new(), None),
+                };
+                let audio_inputs = fetch_audio_inputs(&client, program_scene.as_deref()).await;
+                let events = client.events();
+                let client = Arc::new(client);
+                if meters_enabled.load(Ordering::Relaxed) {
+                    let _ = client.reidentify(desired_subscriptions(true)).await;
                 }
-            };
 
-            let scenes: Vec<ObsScene> = scene_list
-                .scenes
-                .into_iter()
-                .map(|s| ObsScene {
-                    name: s.id.name,
-                    index: s.index as u32,
-                })
-                .collect();
-            let program_scene = scene_list.current_program_scene.map(|s| s.name);
-            let preview_scene = scene_list.current_preview_scene.map(|s| s.name);
-            let studio_mode_enabled = client.ui().studio_mode_enabled().await.unwrap_or(false);
-            let (transitions, current_transition) = match client.transitions().list().await {
-                Ok(list) => (
-                    list.transitions.into_iter().map(|t| t.id.name).collect(),
-                    list.current_scene_transition.map(|t| t.name),
-                ),
-                Err(_) => (Vec::new(), None),
-            };
-            let audio_inputs = fetch_audio_inputs(&client, program_scene.as_deref()).await;
+                *session_slot.lock().unwrap() = Some(ActiveSession {
+                    client: client.clone(),
+                });
 
-            let events = client.events();
-            let client = Arc::new(client);
-            if meters_enabled.load(Ordering::Relaxed) {
-                let _ = client.reidentify(desired_subscriptions(true)).await;
-            }
+                emit_snapshot(&listener, &snapshot, |s| {
+                    s.status = ConnectionStatus::Connected;
+                    s.error_message = None;
+                    s.scenes = scenes;
+                    s.program_scene = program_scene;
+                    s.preview_scene = preview_scene;
+                    s.studio_mode_enabled = studio_mode_enabled;
+                    s.transitions = transitions;
+                    s.current_transition = current_transition;
+                    s.audio_inputs = audio_inputs;
+                });
 
-            let listener_ev = listener.clone();
-            let snapshot_ev = snapshot.clone();
-            let client_ev = client.clone();
-            let drags_ev = volume_drags.clone();
-            let event_task = tokio::spawn(async move {
+                backoff = INITIAL_BACKOFF;
+                is_reconnect = true;
+
+                let listener_ev = listener.clone();
+                let snapshot_ev = snapshot.clone();
+                let client_ev = client.clone();
+                let drags_ev = volume_drags.clone();
                 if let Ok(mut stream) = events {
                     while let Some(event) = stream.next().await {
                         if let Event::InputVolumeMeters { inputs } = event {
@@ -267,12 +303,12 @@ impl ObsController {
                                 Some(guard.clone())
                             }
                             Event::CurrentPreviewSceneChanged { id } => {
-                                let mut guard = snapshot_ev.lock().unwrap();
+                                let mut guard = snapshot.lock().unwrap();
                                 guard.preview_scene = Some(id.name);
                                 Some(guard.clone())
                             }
                             Event::StudioModeStateChanged { enabled } => {
-                                let mut guard = snapshot_ev.lock().unwrap();
+                                let mut guard = snapshot.lock().unwrap();
                                 guard.studio_mode_enabled = enabled;
                                 if !enabled {
                                     guard.preview_scene = None;
@@ -280,12 +316,12 @@ impl ObsController {
                                 Some(guard.clone())
                             }
                             Event::CurrentSceneTransitionChanged { id } => {
-                                let mut guard = snapshot_ev.lock().unwrap();
+                                let mut guard = snapshot.lock().unwrap();
                                 guard.current_transition = Some(id.name);
                                 Some(guard.clone())
                             }
                             Event::SceneListChanged { scenes } => {
-                                let mut guard = snapshot_ev.lock().unwrap();
+                                let mut guard = snapshot.lock().unwrap();
                                 guard.scenes = scenes
                                     .into_iter()
                                     .map(|s| ObsScene {
@@ -351,38 +387,18 @@ impl ObsController {
                             _ => None,
                         };
                         if let Some(snap) = updated {
-                            listener_ev.on_state_snapshot(snap);
+                            listener.on_state_snapshot(snap);
                         }
                     }
                 }
-                let mut guard = snapshot_ev.lock().unwrap();
-                if guard.status == ConnectionStatus::Connected {
-                    guard.status = ConnectionStatus::Disconnected;
-                    let snap = guard.clone();
-                    drop(guard);
-                    listener_ev.on_state_snapshot(snap);
-                }
-            });
 
-            *session_slot.lock().unwrap() = Some(ActiveSession {
-                client,
-                task: event_task,
-            });
-
-            {
-                let mut guard = snapshot.lock().unwrap();
-                guard.status = ConnectionStatus::Connected;
-                guard.error_message = None;
-                guard.scenes = scenes;
-                guard.program_scene = program_scene;
-                guard.preview_scene = preview_scene;
-                guard.studio_mode_enabled = studio_mode_enabled;
-                guard.transitions = transitions;
-                guard.current_transition = current_transition;
-                guard.audio_inputs = audio_inputs;
-                let snap = guard.clone();
-                drop(guard);
-                listener.on_state_snapshot(snap);
+                *session_slot.lock().unwrap() = None;
+                emit_snapshot(&listener, &snapshot, |s| {
+                    if s.status == ConnectionStatus::Connected {
+                        s.status = ConnectionStatus::Reconnecting;
+                        s.error_message = None;
+                    }
+                });
             }
         });
 
@@ -590,9 +606,7 @@ impl ObsController {
         if let Some(task) = self.connect_task.lock().unwrap().take() {
             task.abort();
         }
-        if let Some(session) = self.session.lock().unwrap().take() {
-            session.task.abort();
-        }
+        self.session.lock().unwrap().take();
         self.volume_drags.lock().unwrap().clear();
     }
 
@@ -627,13 +641,23 @@ impl ObsController {
     where
         F: FnOnce(&mut ObsStateSnapshot),
     {
-        let snap = {
-            let mut guard = self.snapshot.lock().unwrap();
-            f(&mut guard);
-            guard.clone()
-        };
-        self.listener.on_state_snapshot(snap);
+        emit_snapshot(&self.listener, &self.snapshot, f);
     }
+}
+
+fn emit_snapshot<F>(
+    listener: &Arc<dyn ObsEventListener>,
+    snapshot: &Arc<Mutex<ObsStateSnapshot>>,
+    f: F,
+) where
+    F: FnOnce(&mut ObsStateSnapshot),
+{
+    let snap = {
+        let mut guard = snapshot.lock().unwrap();
+        f(&mut guard);
+        guard.clone()
+    };
+    listener.on_state_snapshot(snap);
 }
 
 #[uniffi::export]

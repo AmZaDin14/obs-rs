@@ -80,7 +80,7 @@ fun AudioMixerPane(
     if (state.status != ConnectionStatus.CONNECTED) {
         ConnectionEmptyState(
             state = state,
-            onOpenConnect = onOpenConnect,
+            onOpenHosts = onOpenConnect,
         )
         return
     }

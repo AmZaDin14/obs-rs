@@ -20,19 +20,19 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -49,7 +49,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,16 +76,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import id.my.amzadin14.obs.data.Host
 import id.my.amzadin14.obs.ui.theme.LocalBroadcastColors
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
 import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsScene
 import uniffi.obs_core.ObsStateSnapshot
+import uniffi.obs_core.ObsWsUri
+import java.util.UUID
 
 enum class DeckTab(
     val label: String,
@@ -102,7 +103,11 @@ enum class DeckTab(
 fun ObsControlScreen(
     state: ObsStateSnapshot,
     audioMetersFlow: StateFlow<Map<String, ObsAudioMeter>>,
-    onConnect: (host: String, port: Int, password: String?) -> Unit,
+    hosts: List<Host>,
+    activeHostId: String?,
+    onSelectHost: (Host) -> Unit,
+    onSaveAndConnectHost: (Host) -> Unit,
+    onDeleteHost: (Host) -> Unit,
     onDisconnect: () -> Unit,
     onSelectScene: (String) -> Unit,
     onToggleStudioMode: (Boolean) -> Unit,
@@ -112,11 +117,22 @@ fun ObsControlScreen(
     onSetInputVolume: (inputName: String, faderPos: Float) -> Unit,
     onFinishInputVolumeDrag: (inputName: String) -> Unit,
     onSetAudioMetersEnabled: (Boolean) -> Unit,
+    onParseObswsUri: (String) -> Result<ObsWsUri>,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(DeckTab.Scenes) }
-    var showConnectDialog by rememberSaveable { mutableStateOf(false) }
+    var showHostsSheet by rememberSaveable { mutableStateOf(false) }
+    var showHostForm by rememberSaveable { mutableStateOf(false) }
+    var editingHostId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showQrScanner by rememberSaveable { mutableStateOf(false) }
     val isConnected = state.status == ConnectionStatus.CONNECTED
+
+    val activeHost = remember(hosts, activeHostId) {
+        hosts.firstOrNull { it.id == activeHostId }
+    }
+    val editingHost = remember(hosts, editingHostId) {
+        editingHostId?.let { id -> hosts.firstOrNull { it.id == id } }
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var isForeground by remember {
@@ -156,7 +172,8 @@ fun ObsControlScreen(
                         )
                         if (state.hostDisplay != null) {
                             Text(
-                                text = "ws://${state.hostDisplay}",
+                                text = activeHost?.name?.let { "$it · ws://${state.hostDisplay}" }
+                                    ?: "ws://${state.hostDisplay}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -175,7 +192,7 @@ fun ObsControlScreen(
                     }
                     ConnectionStatusPill(
                         status = state.status,
-                        onClick = { showConnectDialog = true },
+                        onClick = { showHostsSheet = true },
                         modifier = Modifier.padding(end = 12.dp),
                     )
                 },
@@ -218,7 +235,18 @@ fun ObsControlScreen(
             when (selectedTab) {
                 DeckTab.Scenes -> ScenesPane(
                     state = state,
-                    onOpenConnect = { showConnectDialog = true },
+                    hasSavedHosts = hosts.isNotEmpty(),
+                    onOpenHosts = { showHostsSheet = true },
+                    onScanQr = { showQrScanner = true },
+                    onAddHost = {
+                        editingHostId = null
+                        showHostForm = true
+                    },
+                    onUpdateActiveHost = {
+                        editingHostId = activeHost?.id
+                        showHostForm = true
+                    },
+                    onDisconnect = onDisconnect,
                     onSelectScene = onSelectScene,
                 )
                 DeckTab.Sources -> PlaceholderPane(
@@ -228,7 +256,7 @@ fun ObsControlScreen(
                 DeckTab.Mixer -> AudioMixerPane(
                     state = state,
                     audioMetersFlow = audioMetersFlow,
-                    onOpenConnect = { showConnectDialog = true },
+                    onOpenConnect = { showHostsSheet = true },
                     onSetInputMuted = onSetInputMuted,
                     onSetInputVolume = onSetInputVolume,
                     onFinishInputVolumeDrag = onFinishInputVolumeDrag,
@@ -237,17 +265,72 @@ fun ObsControlScreen(
         }
     }
 
-    if (showConnectDialog) {
-        ConnectHostDialog(
-            isConnected = state.status == ConnectionStatus.CONNECTED,
-            onDismiss = { showConnectDialog = false },
-            onConnect = { host, port, password ->
-                showConnectDialog = false
-                onConnect(host, port, password)
+    if (showHostsSheet) {
+        SavedHostsSheet(
+            hosts = hosts,
+            activeHostId = activeHostId,
+            status = state.status,
+            onDismiss = { showHostsSheet = false },
+            onSelectHost = { host ->
+                showHostsSheet = false
+                onSelectHost(host)
+            },
+            onEditHost = { host ->
+                showHostsSheet = false
+                editingHostId = host.id
+                showHostForm = true
+            },
+            onDeleteHost = onDeleteHost,
+            onAddHost = {
+                showHostsSheet = false
+                editingHostId = null
+                showHostForm = true
+            },
+            onScanQr = {
+                showHostsSheet = false
+                showQrScanner = true
             },
             onDisconnect = {
-                showConnectDialog = false
+                showHostsSheet = false
                 onDisconnect()
+            },
+        )
+    }
+
+    if (showHostForm) {
+        HostFormDialog(
+            initialHost = editingHost,
+            onDismiss = { showHostForm = false },
+            onSaveAndConnect = { host ->
+                showHostForm = false
+                onSaveAndConnectHost(host)
+            },
+        )
+    }
+
+    if (showQrScanner) {
+        QrScannerDialog(
+            onDismiss = { showQrScanner = false },
+            onParseUri = onParseObswsUri,
+            onUriScanned = { uri ->
+                showQrScanner = false
+                val existing = hosts.firstOrNull {
+                    it.address.equals(uri.host, ignoreCase = true) && it.port == uri.port.toInt()
+                }
+                val host = Host(
+                    id = existing?.id ?: UUID.randomUUID().toString(),
+                    name = existing?.name ?: uri.host,
+                    address = uri.host,
+                    port = uri.port.toInt(),
+                    password = uri.password ?: existing?.password,
+                    autoConnect = existing?.autoConnect ?: hosts.isEmpty(),
+                )
+                onSaveAndConnectHost(host)
+            },
+            onFallbackManual = {
+                showQrScanner = false
+                editingHostId = null
+                showHostForm = true
             },
         )
     }
@@ -486,13 +569,23 @@ private fun ConnectionStatusPill(
 @Composable
 private fun ScenesPane(
     state: ObsStateSnapshot,
-    onOpenConnect: () -> Unit,
+    hasSavedHosts: Boolean,
+    onOpenHosts: () -> Unit,
+    onScanQr: () -> Unit,
+    onAddHost: () -> Unit,
+    onUpdateActiveHost: () -> Unit,
+    onDisconnect: () -> Unit,
     onSelectScene: (String) -> Unit,
 ) {
     if (state.status != ConnectionStatus.CONNECTED) {
         ConnectionEmptyState(
             state = state,
-            onOpenConnect = onOpenConnect,
+            hasSavedHosts = hasSavedHosts,
+            onOpenHosts = onOpenHosts,
+            onScanQr = onScanQr,
+            onAddHost = onAddHost,
+            onUpdateActiveHost = onUpdateActiveHost,
+            onDisconnect = onDisconnect,
         )
         return
     }
@@ -640,7 +733,12 @@ private fun SceneTile(
 @Composable
 internal fun ConnectionEmptyState(
     state: ObsStateSnapshot,
-    onOpenConnect: () -> Unit,
+    onOpenHosts: () -> Unit,
+    hasSavedHosts: Boolean = false,
+    onScanQr: () -> Unit = onOpenHosts,
+    onAddHost: () -> Unit = onOpenHosts,
+    onUpdateActiveHost: () -> Unit = onOpenHosts,
+    onDisconnect: () -> Unit = {},
 ) {
     val broadcast = LocalBroadcastColors.current
     Column(
@@ -661,7 +759,34 @@ internal fun ConnectionEmptyState(
                         "Reconnecting to ${state.hostDisplay ?: "OBS Studio"}..."
                     },
                     style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (state.status == ConnectionStatus.RECONNECTING) {
+                        "Retrying automatically with exponential backoff."
+                    } else {
+                        "Opening plain ws:// session."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenHosts,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text("Switch Host")
+                    }
+                    TextButton(
+                        onClick = onDisconnect,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text("Cancel")
+                    }
+                }
             }
             ConnectionStatus.AUTH_FAILED -> {
                 Icon(
@@ -678,16 +803,40 @@ internal fun ConnectionEmptyState(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = state.errorMessage ?: "Check the Host password and try again.",
+                    text = state.errorMessage ?: "Auto-reconnect paused. Update the Host password or re-scan the OBS QR code.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
-                    onClick = onOpenConnect,
+                    onClick = onUpdateActiveHost,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
-                    Text("Update Host & Retry")
+                    Text("Update Host Password")
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(
+                        onClick = onScanQr,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Re-scan QR")
+                    }
+                    if (hasSavedHosts) {
+                        TextButton(
+                            onClick = onOpenHosts,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Text("Switch Host")
+                        }
+                    }
                 }
             }
             else -> {
@@ -699,28 +848,75 @@ internal fun ConnectionEmptyState(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Not Connected to OBS Studio",
+                    text = if (hasSavedHosts) "Not Connected to OBS Studio" else "Welcome to OBS Control",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = state.errorMessage ?: "Connect to a plain ws:// Host on your LAN or VPN.",
+                    text = state.errorMessage ?: if (hasSavedHosts) {
+                        "Choose a saved Host or scan an obsws:// QR code."
+                    } else {
+                        "Scan OBS Studio's QR code or add a Host manually over plain ws://."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
-                Spacer(modifier = Modifier.height(20.dp))
-                Button(
-                    onClick = onOpenConnect,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Link,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Connect to Host")
+                Spacer(modifier = Modifier.height(24.dp))
+                if (hasSavedHosts) {
+                    Button(
+                        onClick = onOpenHosts,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Saved Hosts")
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onScanQr,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Scan OBS QR Code")
+                    }
+                } else {
+                    Button(
+                        onClick = onScanQr,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Scan OBS QR Code")
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onAddHost,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Add Host Manually")
+                    }
                 }
             }
         }
@@ -753,87 +949,19 @@ internal fun PlaceholderPane(
     }
 }
 
-@Composable
-private fun ConnectHostDialog(
-    isConnected: Boolean,
-    onDismiss: () -> Unit,
-    onConnect: (host: String, port: Int, password: String?) -> Unit,
-    onDisconnect: () -> Unit,
-) {
-    var host by rememberSaveable { mutableStateOf("192.168.1.100") }
-    var portText by rememberSaveable { mutableStateOf("4455") }
-    var password by rememberSaveable { mutableStateOf("") }
-
-    val parsedPort = portText.trim().toIntOrNull()
-    val isValid = host.isNotBlank() && parsedPort != null && parsedPort in 1..65535
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Connect to Host") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = host,
-                    onValueChange = { host = it },
-                    label = { Text("Host IP or hostname") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = portText,
-                    onValueChange = { portText = it },
-                    label = { Text("Port") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = portText.isNotEmpty() && parsedPort == null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Password (optional)") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (isValid && parsedPort != null) {
-                        onConnect(
-                            host.trim(),
-                            parsedPort,
-                            password.ifBlank { null },
-                        )
-                    }
-                },
-                enabled = isValid,
-            ) {
-                Text("Connect")
-            }
-        },
-        dismissButton = {
-            Row {
-                if (isConnected) {
-                    TextButton(onClick = onDisconnect) {
-                        Text("Disconnect")
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel")
-                }
-            }
-        },
-    )
-}
-
 private val previewScenes = listOf(
     ObsScene(name = "Main Camera", index = 0u),
     ObsScene(name = "Presentation Slides", index = 1u),
     ObsScene(name = "Stage Wide", index = 2u),
     ObsScene(name = "Break Loop", index = 3u),
+)
+
+private val previewHost = Host(
+    id = "lan",
+    name = "Desktop LAN",
+    address = "192.168.1.50",
+    port = 4455,
+    autoConnect = true,
 )
 
 @Preview(name = "Normal Mode Light", showBackground = true)
@@ -855,7 +983,11 @@ private fun ConnectedPreview() {
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
-            onConnect = { _, _, _ -> },
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
@@ -865,6 +997,7 @@ private fun ConnectedPreview() {
             onSetInputVolume = { _, _ -> },
             onFinishInputVolumeDrag = {},
             onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
 }
@@ -888,7 +1021,11 @@ private fun StudioModePreview() {
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
-            onConnect = { _, _, _ -> },
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
@@ -898,14 +1035,15 @@ private fun StudioModePreview() {
             onSetInputVolume = { _, _ -> },
             onFinishInputVolumeDrag = {},
             onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
 }
 
-@Preview(name = "Disconnected Light", showBackground = true)
-@Preview(name = "Disconnected Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Empty State Light", showBackground = true)
+@Preview(name = "Empty State Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
-private fun DisconnectedPreview() {
+private fun EmptyStatePreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
             state = ObsStateSnapshot(
@@ -921,7 +1059,11 @@ private fun DisconnectedPreview() {
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
-            onConnect = { _, _, _ -> },
+            hosts = emptyList(),
+            activeHostId = null,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
@@ -931,17 +1073,19 @@ private fun DisconnectedPreview() {
             onSetInputVolume = { _, _ -> },
             onFinishInputVolumeDrag = {},
             onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
 }
 
-@Preview(name = "Connecting", showBackground = true)
+@Preview(name = "Reconnecting Light", showBackground = true)
+@Preview(name = "Reconnecting Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
-private fun ConnectingPreview() {
+private fun ReconnectingPreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
             state = ObsStateSnapshot(
-                status = ConnectionStatus.CONNECTING,
+                status = ConnectionStatus.RECONNECTING,
                 hostDisplay = "192.168.1.50:4455",
                 errorMessage = null,
                 scenes = emptyList(),
@@ -953,7 +1097,11 @@ private fun ConnectingPreview() {
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
-            onConnect = { _, _, _ -> },
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
@@ -963,6 +1111,7 @@ private fun ConnectingPreview() {
             onSetInputVolume = { _, _ -> },
             onFinishInputVolumeDrag = {},
             onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
 }
@@ -986,7 +1135,11 @@ private fun AuthFailedPreview() {
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
-            onConnect = { _, _, _ -> },
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
             onToggleStudioMode = {},
@@ -996,6 +1149,7 @@ private fun AuthFailedPreview() {
             onSetInputVolume = { _, _ -> },
             onFinishInputVolumeDrag = {},
             onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
 }
