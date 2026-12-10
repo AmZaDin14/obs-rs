@@ -17,8 +17,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             ObsControlTheme {
                 val state by repository.state.collectAsStateWithLifecycle()
+                val previewFrames by repository.previewFrames.collectAsStateWithLifecycle()
                 ObsControlScreen(
                     state = state,
+                    previewFrames = previewFrames,
                     onConnect = repository::connect,
                     onDisconnect = repository::disconnect,
                     onSelectScene = { sceneName ->
@@ -31,6 +33,7 @@ class MainActivity : ComponentActivity() {
                     onToggleStudioMode = repository::setStudioModeEnabled,
                     onTriggerTake = repository::triggerTake,
                     onSelectTransition = repository::setTransition,
+                    onSetPreviewPolling = repository::setPreviewPolling,
                 )
             }
         }

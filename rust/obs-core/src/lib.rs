@@ -1,8 +1,13 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use futures_util::StreamExt;
 use obws::events::Event;
+use obws::requests::sources::{SourceId, TakeScreenshot};
 use tokio::runtime::Runtime;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 uniffi::setup_scaffolding!();
@@ -51,14 +56,48 @@ impl Default for ObsStateSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PreviewTarget {
+    Program,
+    Preview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ObsPreviewFrame {
+    pub target: PreviewTarget,
+    pub scene_name: String,
+    pub jpeg_bytes: Vec<u8>,
+}
+
 #[uniffi::export(callback_interface)]
 pub trait ObsEventListener: Send + Sync {
     fn on_state_snapshot(&self, snapshot: ObsStateSnapshot);
+    fn on_preview_frame(&self, frame: ObsPreviewFrame);
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PreviewConfig {
+    enabled: bool,
+    interval_ms: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Default for PreviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_ms: 1000,
+            width: 640,
+            height: 360,
+        }
+    }
 }
 
 struct ActiveSession {
     client: Arc<obws::Client>,
     task: JoinHandle<()>,
+    preview_task: JoinHandle<()>,
 }
 
 #[derive(uniffi::Object)]
@@ -68,6 +107,8 @@ pub struct ObsController {
     snapshot: Arc<Mutex<ObsStateSnapshot>>,
     session: Arc<Mutex<Option<ActiveSession>>>,
     connect_task: Mutex<Option<JoinHandle<()>>>,
+    preview_config: Arc<Mutex<PreviewConfig>>,
+    preview_notify: Arc<Notify>,
 }
 
 impl Drop for ObsController {
@@ -97,6 +138,8 @@ impl ObsController {
             snapshot: Arc::new(Mutex::new(ObsStateSnapshot::default())),
             session: Arc::new(Mutex::new(None)),
             connect_task: Mutex::new(None),
+            preview_config: Arc::new(Mutex::new(PreviewConfig::default())),
+            preview_notify: Arc::new(Notify::new()),
         })
     }
 
@@ -119,6 +162,8 @@ impl ObsController {
         let listener = self.listener.clone();
         let snapshot = self.snapshot.clone();
         let session_slot = self.session.clone();
+        let preview_config = self.preview_config.clone();
+        let preview_notify = self.preview_notify.clone();
 
         let handle = self.runtime.as_ref().unwrap().spawn(async move {
             let client = match obws::Client::connect(&host, port, password.as_deref()).await {
@@ -172,21 +217,7 @@ impl ObsController {
             };
 
             let events = client.events();
-
-            {
-                let mut guard = snapshot.lock().unwrap();
-                guard.status = ConnectionStatus::Connected;
-                guard.error_message = None;
-                guard.scenes = scenes;
-                guard.program_scene = program_scene;
-                guard.preview_scene = preview_scene;
-                guard.studio_mode_enabled = studio_mode_enabled;
-                guard.transitions = transitions;
-                guard.current_transition = current_transition;
-                let snap = guard.clone();
-                drop(guard);
-                listener.on_state_snapshot(snap);
-            }
+            let client = Arc::new(client);
 
             let listener_ev = listener.clone();
             let snapshot_ev = snapshot.clone();
@@ -244,10 +275,34 @@ impl ObsController {
                 }
             });
 
+            {
+                let mut guard = snapshot.lock().unwrap();
+                guard.status = ConnectionStatus::Connected;
+                guard.error_message = None;
+                guard.scenes = scenes;
+                guard.program_scene = program_scene;
+                guard.preview_scene = preview_scene;
+                guard.studio_mode_enabled = studio_mode_enabled;
+                guard.transitions = transitions;
+                guard.current_transition = current_transition;
+            }
+
+            let preview_task = spawn_preview_task(
+                client.clone(),
+                listener.clone(),
+                snapshot.clone(),
+                preview_config,
+                preview_notify,
+            );
+
             *session_slot.lock().unwrap() = Some(ActiveSession {
-                client: Arc::new(client),
+                client,
                 task: event_task,
+                preview_task,
             });
+
+            let snap = snapshot.lock().unwrap().clone();
+            listener.on_state_snapshot(snap);
         });
 
         *self.connect_task.lock().unwrap() = Some(handle);
@@ -304,6 +359,17 @@ impl ObsController {
         });
     }
 
+    pub fn set_preview_polling(&self, enabled: bool, interval_ms: u32, width: u32, height: u32) {
+        {
+            let mut cfg = self.preview_config.lock().unwrap();
+            cfg.enabled = enabled;
+            cfg.interval_ms = interval_ms.max(50);
+            cfg.width = width.max(64);
+            cfg.height = height.max(36);
+        }
+        self.preview_notify.notify_waiters();
+    }
+
     pub fn current_snapshot(&self) -> ObsStateSnapshot {
         self.snapshot.lock().unwrap().clone()
     }
@@ -316,6 +382,7 @@ impl ObsController {
         }
         if let Some(session) = self.session.lock().unwrap().take() {
             session.task.abort();
+            session.preview_task.abort();
         }
     }
 
@@ -362,4 +429,142 @@ impl ObsController {
 fn is_auth_error(err: &obws::error::Error) -> bool {
     let dbg = format!("{err:?}");
     dbg.contains("4009") || dbg.to_lowercase().contains("authentication failed")
+}
+
+fn decode_screenshot_base64(image_data: &str) -> Option<Vec<u8>> {
+    let b64 = image_data
+        .split_once(";base64,")
+        .map(|(_, rest)| rest)
+        .unwrap_or(image_data);
+    BASE64.decode(b64.trim()).ok().filter(|b| !b.is_empty())
+}
+
+async fn fetch_and_emit_frame(
+    client: &obws::Client,
+    listener: &dyn ObsEventListener,
+    preview_config: &Mutex<PreviewConfig>,
+    target: PreviewTarget,
+    scene_name: &str,
+    width: u32,
+    height: u32,
+) {
+    let req = TakeScreenshot {
+        source: SourceId::Name(scene_name),
+        format: "jpeg",
+        width: Some(width),
+        height: Some(height),
+        compression_quality: Some(75),
+    };
+    if let Ok(encoded) = client.sources().take_screenshot(req).await {
+        if !preview_config.lock().unwrap().enabled {
+            return;
+        }
+        if let Some(jpeg_bytes) = decode_screenshot_base64(&encoded) {
+            listener.on_preview_frame(ObsPreviewFrame {
+                target,
+                scene_name: scene_name.to_string(),
+                jpeg_bytes,
+            });
+        }
+    }
+}
+
+fn spawn_preview_task(
+    client: Arc<obws::Client>,
+    listener: Arc<dyn ObsEventListener>,
+    snapshot: Arc<Mutex<ObsStateSnapshot>>,
+    preview_config: Arc<Mutex<PreviewConfig>>,
+    preview_notify: Arc<Notify>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let cfg = *preview_config.lock().unwrap();
+            if !cfg.enabled {
+                preview_notify.notified().await;
+                continue;
+            }
+
+            let (connected, studio_mode, program_scene, preview_scene) = {
+                let guard = snapshot.lock().unwrap();
+                (
+                    guard.status == ConnectionStatus::Connected,
+                    guard.studio_mode_enabled,
+                    guard.program_scene.clone(),
+                    guard.preview_scene.clone(),
+                )
+            };
+
+            if !connected {
+                break;
+            }
+
+            if studio_mode {
+                match (preview_scene.as_deref(), program_scene.as_deref()) {
+                    (Some(prev), Some(prog)) => {
+                        tokio::join!(
+                            fetch_and_emit_frame(
+                                &client,
+                                listener.as_ref(),
+                                &preview_config,
+                                PreviewTarget::Preview,
+                                prev,
+                                cfg.width,
+                                cfg.height,
+                            ),
+                            fetch_and_emit_frame(
+                                &client,
+                                listener.as_ref(),
+                                &preview_config,
+                                PreviewTarget::Program,
+                                prog,
+                                cfg.width,
+                                cfg.height,
+                            ),
+                        );
+                    }
+                    (Some(prev), None) => {
+                        fetch_and_emit_frame(
+                            &client,
+                            listener.as_ref(),
+                            &preview_config,
+                            PreviewTarget::Preview,
+                            prev,
+                            cfg.width,
+                            cfg.height,
+                        )
+                        .await;
+                    }
+                    (None, Some(prog)) => {
+                        fetch_and_emit_frame(
+                            &client,
+                            listener.as_ref(),
+                            &preview_config,
+                            PreviewTarget::Program,
+                            prog,
+                            cfg.width,
+                            cfg.height,
+                        )
+                        .await;
+                    }
+                    (None, None) => {}
+                }
+            } else if let Some(prog) = program_scene.as_deref() {
+                fetch_and_emit_frame(
+                    &client,
+                    listener.as_ref(),
+                    &preview_config,
+                    PreviewTarget::Program,
+                    prog,
+                    cfg.width,
+                    cfg.height,
+                )
+                .await;
+            }
+
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(cfg.interval_ms as u64)) => {}
+                _ = preview_notify.notified() => {}
+            }
+        }
+    })
 }

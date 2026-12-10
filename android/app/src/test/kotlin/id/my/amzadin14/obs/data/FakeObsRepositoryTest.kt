@@ -5,8 +5,10 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import uniffi.obs_core.ConnectionStatus
+import uniffi.obs_core.ObsPreviewFrame
 import uniffi.obs_core.ObsScene
 import uniffi.obs_core.ObsStateSnapshot
+import uniffi.obs_core.PreviewTarget
 
 class FakeObsRepositoryTest {
     @Test
@@ -95,5 +97,35 @@ class FakeObsRepositoryTest {
 
         repo.disconnect()
         assertEquals(ConnectionStatus.DISCONNECTED, repo.state.first().status)
+    }
+
+    @Test
+    fun previewPollingAndFramesUpdateIndependently() = runTest {
+        val repo = FakeObsRepository(
+            ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "127.0.0.1:4455",
+                errorMessage = null,
+                scenes = listOf(ObsScene("Slides", 0u)),
+                programScene = "Slides",
+                previewScene = "Main Camera",
+                studioModeEnabled = true,
+                transitions = listOf("Cut", "Fade"),
+                currentTransition = "Fade",
+            )
+        )
+
+        repo.setPreviewPolling(enabled = true, intervalMs = 1000, width = 640, height = 360)
+        assertEquals(true, repo.lastPreviewPollingConfig?.enabled)
+        assertEquals(1000, repo.lastPreviewPollingConfig?.intervalMs)
+        assertEquals(640, repo.lastPreviewPollingConfig?.width)
+        assertEquals(360, repo.lastPreviewPollingConfig?.height)
+
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+        repo.emitPreviewFrame(ObsPreviewFrame(PreviewTarget.PROGRAM, "Slides", jpeg))
+        assertEquals("Slides", repo.previewFrames.first().programFrame?.sceneName)
+
+        repo.setPreviewPolling(enabled = false, intervalMs = 1000, width = 640, height = 360)
+        assertEquals(false, repo.lastPreviewPollingConfig?.enabled)
     }
 }
