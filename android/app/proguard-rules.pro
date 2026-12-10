@@ -1,0 +1,4 @@
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.Structure { *; }
+-keep class uniffi.obs_core.** { *; }
+-dontwarn java.awt.*
