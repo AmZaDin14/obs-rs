@@ -4,14 +4,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.cbrt
+import kotlin.math.log10
+import kotlin.math.pow
 import uniffi.obs_core.ConnectionStatus
+import uniffi.obs_core.ObsAudioMeter
 import uniffi.obs_core.ObsController
 import uniffi.obs_core.ObsEventListener
 import uniffi.obs_core.ObsSceneItemKind
 import uniffi.obs_core.ObsStateSnapshot
+import uniffi.obs_core.ObsWsUri
+import uniffi.obs_core.parseObswsUri as rustParseObswsUri
 
 interface ObsRepository {
     val state: StateFlow<ObsStateSnapshot>
+    val audioMeters: StateFlow<Map<String, ObsAudioMeter>>
     fun connect(host: String, port: Int, password: String?)
     fun disconnect()
     fun setProgramScene(sceneName: String)
@@ -20,6 +27,11 @@ interface ObsRepository {
     fun triggerTake()
     fun setTransition(transitionName: String)
     fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean)
+    fun setInputMuted(inputName: String, muted: Boolean)
+    fun setInputVolume(inputName: String, faderPos: Float)
+    fun finishInputVolumeDrag(inputName: String)
+    fun setAudioMetersEnabled(enabled: Boolean)
+    fun parseObswsUri(raw: String): Result<ObsWsUri>
 }
 
 class RustObsRepository : ObsRepository {
@@ -36,13 +48,21 @@ class RustObsRepository : ObsRepository {
             currentTransition = null,
             activeEditScene = null,
             sceneItems = emptyList(),
+            audioInputs = emptyList(),
         )
     )
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
 
+    private val _audioMeters = MutableStateFlow<Map<String, ObsAudioMeter>>(emptyMap())
+    override val audioMeters: StateFlow<Map<String, ObsAudioMeter>> = _audioMeters.asStateFlow()
+
     private val controller = ObsController(object : ObsEventListener {
         override fun onStateSnapshot(snapshot: ObsStateSnapshot) {
             _state.value = snapshot
+        }
+
+        override fun onAudioMeters(meters: List<ObsAudioMeter>) {
+            _audioMeters.value = meters.associateBy { it.name }
         }
     })
 
@@ -77,15 +97,43 @@ class RustObsRepository : ObsRepository {
     override fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean) {
         controller.setSceneItemEnabled(sceneName, itemId, enabled)
     }
+
+    override fun setInputMuted(inputName: String, muted: Boolean) {
+        controller.setInputMuted(inputName, muted)
+    }
+
+    override fun setInputVolume(inputName: String, faderPos: Float) {
+        controller.setInputVolume(inputName, faderPos)
+    }
+
+    override fun finishInputVolumeDrag(inputName: String) {
+        controller.finishInputVolumeDrag(inputName)
+    }
+
+    override fun setAudioMetersEnabled(enabled: Boolean) {
+        controller.setAudioMetersEnabled(enabled)
+        if (!enabled) {
+            _audioMeters.value = emptyMap()
+        }
+    }
+
+    override fun parseObswsUri(raw: String): Result<ObsWsUri> =
+        runCatching { rustParseObswsUri(raw) }
 }
 
 class FakeObsRepository(
     initialSnapshot: ObsStateSnapshot,
+    initialMeters: Map<String, ObsAudioMeter> = emptyMap(),
 ) : ObsRepository {
     private val _state = MutableStateFlow(initialSnapshot)
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
 
+    private val _audioMeters = MutableStateFlow(initialMeters)
+    override val audioMeters: StateFlow<Map<String, ObsAudioMeter>> = _audioMeters.asStateFlow()
+
     var lastConnectArgs: Triple<String, Int, String?>? = null
+        private set
+    var audioMetersEnabled: Boolean = false
         private set
 
     override fun connect(host: String, port: Int, password: String?) {
@@ -112,8 +160,10 @@ class FakeObsRepository(
                 currentTransition = null,
                 activeEditScene = null,
                 sceneItems = emptyList(),
+                audioInputs = emptyList(),
             )
         }
+        _audioMeters.value = emptyMap()
     }
 
     override fun setProgramScene(sceneName: String) {
@@ -174,5 +224,55 @@ class FakeObsRepository(
             }
             current.copy(sceneItems = updatedItems)
         }
+    }
+
+    override fun setInputMuted(inputName: String, muted: Boolean) {
+        _state.update { snap ->
+            snap.copy(
+                audioInputs = snap.audioInputs.map { inp ->
+                    if (inp.name == inputName) inp.copy(muted = muted) else inp
+                }
+            )
+        }
+    }
+
+    override fun setInputVolume(inputName: String, faderPos: Float) {
+        val clamped = faderPos.coerceIn(0f, 1f)
+        val mul = clamped.pow(3)
+        val db = if (mul <= 0f) Float.NEGATIVE_INFINITY else 20f * log10(mul)
+        _state.update { snap ->
+            snap.copy(
+                audioInputs = snap.audioInputs.map { inp ->
+                    if (inp.name == inputName) inp.copy(volumeMul = mul, volumeDb = db) else inp
+                }
+            )
+        }
+    }
+
+    override fun finishInputVolumeDrag(inputName: String) {
+        // No-op in fake
+    }
+
+    override fun setAudioMetersEnabled(enabled: Boolean) {
+        audioMetersEnabled = enabled
+        if (!enabled) {
+            _audioMeters.value = emptyMap()
+        }
+    }
+
+    override fun parseObswsUri(raw: String): Result<ObsWsUri> {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("obsws://", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Invalid scheme"))
+        }
+        val rest = trimmed.substring(8)
+        val slash = rest.indexOf('/')
+        val authority = if (slash >= 0) rest.take(slash) else rest
+        val pw = if (slash >= 0) rest.substring(slash + 1).ifEmpty { null } else null
+        val colon = authority.lastIndexOf(':')
+        val host = if (colon >= 0) authority.take(colon) else authority
+        val port = if (colon >= 0) authority.substring(colon + 1).toIntOrNull() ?: return Result.failure(IllegalArgumentException("Invalid port")) else 4455
+        if (host.isBlank()) return Result.failure(IllegalArgumentException("Invalid host"))
+        return Result.success(ObsWsUri(host = host, port = port.toUShort(), password = pw))
     }
 }
