@@ -23,16 +23,20 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
@@ -42,7 +46,10 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewWeek
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,6 +62,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -68,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -81,15 +91,21 @@ import kotlinx.coroutines.flow.StateFlow
 import uniffi.obs_core.ObsAudioMeter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,6 +120,8 @@ import kotlinx.coroutines.withContext
 import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsPreviewFrame
 import uniffi.obs_core.ObsScene
+import uniffi.obs_core.ObsSceneItem
+import uniffi.obs_core.ObsSceneItemKind
 import uniffi.obs_core.ObsStateSnapshot
 import uniffi.obs_core.ObsWsUri
 import java.util.UUID
@@ -132,17 +150,19 @@ fun ObsControlScreen(
     onToggleStudioMode: (Boolean) -> Unit,
     onTriggerTake: () -> Unit,
     onSelectTransition: (String) -> Unit,
+    onSetSceneItemEnabled: (sceneName: String, itemId: Long, enabled: Boolean) -> Unit = { _, _, _ -> },
     onSetInputMuted: (inputName: String, muted: Boolean) -> Unit,
     onSetInputVolume: (inputName: String, faderPos: Float) -> Unit,
     onFinishInputVolumeDrag: (inputName: String) -> Unit,
     onSetAudioMetersEnabled: (Boolean) -> Unit,
     onParseObswsUri: (String) -> Result<ObsWsUri>,
+    initialTab: DeckTab = DeckTab.Scenes,
     modifier: Modifier = Modifier,
     previewFrames: PreviewFrames = PreviewFrames(),
     onSetPreviewPolling: (enabled: Boolean, intervalMs: Int, width: Int, height: Int) -> Unit = { _, _, _, _ -> },
     initialPreviewExpanded: Boolean = true,
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(DeckTab.Scenes) }
+    var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
     var showHostsSheet by rememberSaveable { mutableStateOf(false) }
     var showHostForm by rememberSaveable { mutableStateOf(false) }
     var editingHostId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -293,9 +313,10 @@ fun ObsControlScreen(
                         onDisconnect = onDisconnect,
                         onSelectScene = onSelectScene,
                     )
-                    DeckTab.Sources -> PlaceholderPane(
-                        title = "Sources",
-                        subtitle = "Scene Item toggles will appear here.",
+                    DeckTab.Sources -> SourcesPane(
+                        state = state,
+                        onOpenConnect = { showHostsSheet = true },
+                        onSetSceneItemEnabled = onSetSceneItemEnabled,
                     )
                     DeckTab.Mixer -> AudioMixerPane(
                         state = state,
@@ -1173,6 +1194,313 @@ internal fun ConnectionEmptyState(
 }
 
 @Composable
+private fun SourcesPane(
+    state: ObsStateSnapshot,
+    onOpenConnect: () -> Unit,
+    onSetSceneItemEnabled: (sceneName: String, itemId: Long, enabled: Boolean) -> Unit,
+    initialExpandedGroupIds: Set<Long> = emptySet(),
+) {
+    if (state.status != ConnectionStatus.CONNECTED) {
+        ConnectionEmptyState(
+            state = state,
+            onOpenHosts = onOpenConnect,
+        )
+        return
+    }
+
+    val targetScene = state.activeEditScene
+        ?: if (state.studioModeEnabled) state.previewScene ?: state.programScene else state.programScene
+
+    if (targetScene == null) {
+        PlaceholderPane(
+            title = "No Active Scene",
+            subtitle = "Select a Scene in OBS Studio to control its Scene Items.",
+        )
+        return
+    }
+
+    val expandedGroups = remember {
+        mutableStateMapOf<Long, Boolean>().apply {
+            initialExpandedGroupIds.forEach { put(it, true) }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TargetSceneHeader(
+            sceneName = targetScene,
+            isStudioMode = state.studioModeEnabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+
+        if (state.sceneItems.isEmpty()) {
+            PlaceholderPane(
+                title = "No Scene Items",
+                subtitle = "$targetScene has no sources yet.",
+            )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(state.sceneItems, key = { it.id }) { item ->
+                    val isGroup = item.kind == ObsSceneItemKind.GROUP
+                    val isExpanded = isGroup && (expandedGroups[item.id] == true)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SceneItemRow(
+                            item = item,
+                            isChild = false,
+                            isExpanded = isExpanded,
+                            onToggleExpand = if (isGroup) {
+                                { expandedGroups[item.id] = !isExpanded }
+                            } else {
+                                null
+                            },
+                            onToggleVisibility = {
+                                onSetSceneItemEnabled(targetScene, item.id, !item.enabled)
+                            },
+                        )
+                        if (isExpanded) {
+                            Column(
+                                modifier = Modifier.padding(start = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                item.children.forEach { child ->
+                                    SceneItemRow(
+                                        item = child,
+                                        isChild = true,
+                                        isExpanded = false,
+                                        onToggleExpand = null,
+                                        onToggleVisibility = {
+                                            // Child Scene Items inside an OBS Group target the parent group name.
+                                            onSetSceneItemEnabled(item.sourceName, child.id, !child.enabled)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TargetSceneHeader(
+    sceneName: String,
+    isStudioMode: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val broadcast = LocalBroadcastColors.current
+    val badgeColor = if (isStudioMode) broadcast.previewGreen else broadcast.programRed
+    val onBadgeColor = if (isStudioMode) broadcast.onPreviewGreen else broadcast.onProgramRed
+    val badgeLabel = if (isStudioMode) "PREVIEW SCENE" else "PROGRAM SCENE"
+    val helperText = if (isStudioMode) "Editing staged Preview Scene" else "Live on output"
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.6f)),
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "Editing $badgeLabel: $sceneName"
+        },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                color = badgeColor,
+                contentColor = onBadgeColor,
+                shape = RoundedCornerShape(6.dp),
+            ) {
+                Text(
+                    text = badgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = sceneName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = helperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SceneItemRow(
+    item: ObsSceneItem,
+    isChild: Boolean,
+    isExpanded: Boolean,
+    onToggleExpand: (() -> Unit)?,
+    onToggleVisibility: () -> Unit,
+) {
+    val kindIcon = when (item.kind) {
+        ObsSceneItemKind.GROUP -> Icons.Rounded.Folder
+        ObsSceneItemKind.SCENE -> Icons.Rounded.Layers
+        ObsSceneItemKind.INPUT -> Icons.Rounded.Widgets
+    }
+    val subtitle = when (item.kind) {
+        ObsSceneItemKind.GROUP -> {
+            val count = item.children.size
+            "$count ${if (count == 1) "item" else "items"}"
+        }
+        ObsSceneItemKind.SCENE -> "Nested Scene"
+        ObsSceneItemKind.INPUT -> item.inputKind ?: "Source"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isChild) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (onToggleExpand != null) {
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            contentDescription = if (isExpanded) {
+                                "Collapse group ${item.sourceName}"
+                            } else {
+                                "Expand group ${item.sourceName}"
+                            }
+                        },
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier.size(if (isChild) 36.dp else 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = kindIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            if (onToggleExpand != null) {
+                Icon(
+                    imageVector = kindIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .alpha(if (item.enabled) 1f else 0.6f),
+            ) {
+                Text(
+                    text = item.sourceName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (item.enabled) "$subtitle • Visible" else "$subtitle • Hidden",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            VisibilityToggleButton(
+                sourceName = item.sourceName,
+                enabled = item.enabled,
+                onClick = onToggleVisibility,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VisibilityToggleButton(
+    sourceName: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = if (enabled) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            contentColor = if (enabled) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        ),
+        modifier = Modifier
+            .size(48.dp)
+            .semantics {
+                role = Role.Switch
+                toggleableState = if (enabled) ToggleableState.On else ToggleableState.Off
+                stateDescription = if (enabled) "Visible" else "Hidden"
+                contentDescription = if (enabled) {
+                    "Hide $sourceName"
+                } else {
+                    "Show $sourceName"
+                }
+            },
+    ) {
+        Icon(
+            imageVector = if (enabled) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+            contentDescription = null,
+        )
+    }
+}
+
+@Composable
 internal fun PlaceholderPane(
     title: String,
     subtitle: String,
@@ -1205,6 +1533,74 @@ private val previewScenes = listOf(
     ObsScene(name = "Break Loop", index = 3u),
 )
 
+private val previewSceneItems = listOf(
+    ObsSceneItem(
+        id = 1L,
+        index = 0u,
+        sourceName = "Slide Deck",
+        kind = ObsSceneItemKind.INPUT,
+        inputKind = "window_capture",
+        enabled = true,
+        children = emptyList(),
+    ),
+    ObsSceneItem(
+        id = 2L,
+        index = 1u,
+        sourceName = "Lower Thirds",
+        kind = ObsSceneItemKind.GROUP,
+        inputKind = null,
+        enabled = true,
+        children = listOf(
+            ObsSceneItem(
+                id = 101L,
+                index = 0u,
+                sourceName = "Speaker Name",
+                kind = ObsSceneItemKind.INPUT,
+                inputKind = "text_ft2_source_v2",
+                enabled = true,
+                children = emptyList(),
+            ),
+            ObsSceneItem(
+                id = 102L,
+                index = 1u,
+                sourceName = "Event Logo",
+                kind = ObsSceneItemKind.INPUT,
+                inputKind = "image_source",
+                enabled = false,
+                children = emptyList(),
+            ),
+        ),
+    ),
+    ObsSceneItem(
+        id = 3L,
+        index = 2u,
+        sourceName = "Camera PiP",
+        kind = ObsSceneItemKind.SCENE,
+        inputKind = null,
+        enabled = false,
+        children = emptyList(),
+    ),
+    ObsSceneItem(
+        id = 4L,
+        index = 3u,
+        sourceName = "Sponsors Overlay",
+        kind = ObsSceneItemKind.GROUP,
+        inputKind = null,
+        enabled = false,
+        children = listOf(
+            ObsSceneItem(
+                id = 103L,
+                index = 0u,
+                sourceName = "Sponsor Banner",
+                kind = ObsSceneItemKind.INPUT,
+                inputKind = "image_source",
+                enabled = true,
+                children = emptyList(),
+            ),
+        ),
+    ),
+)
+
 private val previewHost = Host(
     id = "lan",
     name = "Desktop LAN",
@@ -1229,6 +1625,8 @@ private fun ConnectedPreview() {
                 studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                activeEditScene = "Presentation Slides",
+                sceneItems = previewSceneItems,
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
@@ -1267,6 +1665,8 @@ private fun StudioModePreview() {
                 studioModeEnabled = true,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                activeEditScene = "Main Camera",
+                sceneItems = previewSceneItems,
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
@@ -1305,6 +1705,8 @@ private fun CollapsedPreview() {
                 studioModeEnabled = true,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                activeEditScene = "Main Camera",
+                sceneItems = previewSceneItems,
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
@@ -1328,6 +1730,76 @@ private fun CollapsedPreview() {
     }
 }
 
+@Preview(name = "Sources Normal Light", showBackground = true)
+@Preview(name = "Sources Normal Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SourcesNormalModePreview() {
+    ObsControlTheme(dynamicColor = false) {
+        Surface {
+            SourcesPane(
+                state = ObsStateSnapshot(
+                    status = ConnectionStatus.CONNECTED,
+                    hostDisplay = "192.168.1.50:4455",
+                    errorMessage = null,
+                    scenes = previewScenes,
+                    programScene = "Presentation Slides",
+                    previewScene = null,
+                    studioModeEnabled = false,
+                    transitions = listOf("Cut", "Fade"),
+                    currentTransition = "Fade",
+                    activeEditScene = "Presentation Slides",
+                    sceneItems = previewSceneItems,
+                    audioInputs = emptyList(),
+                ),
+                onOpenConnect = {},
+                onSetSceneItemEnabled = { _, _, _ -> },
+                initialExpandedGroupIds = setOf(2L),
+            )
+        }
+    }
+}
+
+@Preview(name = "Sources Studio Light", showBackground = true)
+@Preview(name = "Sources Studio Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SourcesStudioModePreview() {
+    ObsControlTheme(dynamicColor = false) {
+        ObsControlScreen(
+            state = ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "192.168.1.50:4455",
+                errorMessage = null,
+                scenes = previewScenes,
+                programScene = "Presentation Slides",
+                previewScene = "Main Camera",
+                studioModeEnabled = true,
+                transitions = listOf("Cut", "Fade", "Stinger"),
+                currentTransition = "Fade",
+                activeEditScene = "Main Camera",
+                sceneItems = previewSceneItems,
+                audioInputs = emptyList(),
+            ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
+            onDisconnect = {},
+            onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
+            initialTab = DeckTab.Sources,
+        )
+    }
+}
+
 @Preview(name = "Empty State Light", showBackground = true)
 @Preview(name = "Empty State Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
@@ -1344,6 +1816,8 @@ private fun EmptyStatePreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                activeEditScene = null,
+                sceneItems = emptyList(),
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
@@ -1382,6 +1856,8 @@ private fun ReconnectingPreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                activeEditScene = null,
+                sceneItems = emptyList(),
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
@@ -1420,6 +1896,8 @@ private fun AuthFailedPreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                activeEditScene = null,
+                sceneItems = emptyList(),
                 audioInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),

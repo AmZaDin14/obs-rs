@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
                     onTriggerTake = repository::triggerTake,
                     onSelectTransition = repository::setTransition,
                     onSetPreviewPolling = repository::setPreviewPolling,
+                    onSetSceneItemEnabled = repository::setSceneItemEnabled,
                     onSetInputMuted = repository::setInputMuted,
                     onSetInputVolume = repository::setInputVolume,
                     onFinishInputVolumeDrag = repository::finishInputVolumeDrag,

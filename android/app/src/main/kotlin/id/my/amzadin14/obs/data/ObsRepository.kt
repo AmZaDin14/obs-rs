@@ -12,6 +12,7 @@ import uniffi.obs_core.ObsAudioMeter
 import uniffi.obs_core.ObsController
 import uniffi.obs_core.ObsEventListener
 import uniffi.obs_core.ObsPreviewFrame
+import uniffi.obs_core.ObsSceneItemKind
 import uniffi.obs_core.ObsStateSnapshot
 import uniffi.obs_core.ObsWsUri
 import uniffi.obs_core.PreviewTarget
@@ -41,6 +42,7 @@ interface ObsRepository {
     fun triggerTake()
     fun setTransition(transitionName: String)
     fun setPreviewPolling(enabled: Boolean, intervalMs: Int, width: Int, height: Int)
+    fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean)
     fun setInputMuted(inputName: String, muted: Boolean)
     fun setInputVolume(inputName: String, faderPos: Float)
     fun finishInputVolumeDrag(inputName: String)
@@ -60,6 +62,8 @@ class RustObsRepository : ObsRepository {
             studioModeEnabled = false,
             transitions = emptyList(),
             currentTransition = null,
+            activeEditScene = null,
+            sceneItems = emptyList(),
             audioInputs = emptyList(),
         )
     )
@@ -131,6 +135,10 @@ class RustObsRepository : ObsRepository {
             width = width.toUInt(),
             height = height.toUInt(),
         )
+    }
+
+    override fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean) {
+        controller.setSceneItemEnabled(sceneName, itemId, enabled)
     }
 
     override fun setInputMuted(inputName: String, muted: Boolean) {
@@ -208,6 +216,8 @@ class FakeObsRepository(
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                activeEditScene = null,
+                sceneItems = emptyList(),
                 audioInputs = emptyList(),
             )
         }
@@ -215,18 +225,30 @@ class FakeObsRepository(
     }
 
     override fun setProgramScene(sceneName: String) {
-        _state.update { it.copy(programScene = sceneName) }
+        _state.update {
+            it.copy(
+                programScene = sceneName,
+                activeEditScene = if (it.studioModeEnabled) it.activeEditScene else sceneName,
+            )
+        }
     }
 
     override fun setPreviewScene(sceneName: String) {
-        _state.update { it.copy(previewScene = sceneName) }
+        _state.update {
+            it.copy(
+                previewScene = sceneName,
+                activeEditScene = if (it.studioModeEnabled) sceneName else it.activeEditScene,
+            )
+        }
     }
 
     override fun setStudioModeEnabled(enabled: Boolean) {
         _state.update {
+            val nextPreview = if (enabled) it.previewScene ?: it.programScene else null
             it.copy(
                 studioModeEnabled = enabled,
-                previewScene = if (enabled) it.previewScene ?: it.programScene else null,
+                previewScene = nextPreview,
+                activeEditScene = if (enabled) nextPreview else it.programScene,
             )
         }
     }
@@ -243,6 +265,27 @@ class FakeObsRepository(
 
     override fun setPreviewPolling(enabled: Boolean, intervalMs: Int, width: Int, height: Int) {
         lastPreviewPollingConfig = PreviewPollingConfig(enabled, intervalMs, width, height)
+    }
+
+    override fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean) {
+        _state.update { current ->
+            val updatedItems = current.sceneItems.map { item ->
+                when {
+                    current.activeEditScene == sceneName && item.id == itemId -> {
+                        item.copy(enabled = enabled)
+                    }
+                    item.kind == ObsSceneItemKind.GROUP && item.sourceName == sceneName -> {
+                        item.copy(
+                            children = item.children.map { child ->
+                                if (child.id == itemId) child.copy(enabled = enabled) else child
+                            }
+                        )
+                    }
+                    else -> item
+                }
+            }
+            current.copy(sceneItems = updatedItems)
+        }
     }
 
     override fun setInputMuted(inputName: String, muted: Boolean) {
