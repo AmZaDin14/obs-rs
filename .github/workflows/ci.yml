@@ -75,9 +75,9 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
-      - name: Run Android unit tests & lint
+      - name: Run Android unit tests, lint & release build
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --no-daemon
 
       - name: Upload Android lint report on failure
         if: failure()

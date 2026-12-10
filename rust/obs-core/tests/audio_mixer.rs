@@ -1,74 +1,18 @@
+mod common;
+use common::{ListenerBridge, RecordingListener};
+
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use obs_core::{
-    fader_pos_to_mul, mul_to_db, ConnectionStatus, ObsAudioInput, ObsAudioMeter, ObsController,
-    ObsEventListener, ObsStateSnapshot,
-};
+use obs_core::{fader_pos_to_mul, mul_to_db, ConnectionStatus, ObsAudioInput, ObsController};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::broadcast;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
-
-struct RecordingListener {
-    snapshots: Mutex<Vec<ObsStateSnapshot>>,
-    meters: Mutex<Vec<Vec<ObsAudioMeter>>>,
-    notify: Notify,
-}
-
-impl RecordingListener {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            snapshots: Mutex::new(Vec::new()),
-            meters: Mutex::new(Vec::new()),
-            notify: Notify::new(),
-        })
-    }
-
-    async fn wait_for_snapshot<F>(&self, predicate: F) -> ObsStateSnapshot
-    where
-        F: Fn(&ObsStateSnapshot) -> bool,
-    {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            {
-                let guard = self.snapshots.lock().unwrap();
-                if let Some(found) = guard.iter().rev().find(|s| predicate(s)) {
-                    return found.clone();
-                }
-            }
-            if tokio::time::timeout_at(deadline, self.notify.notified())
-                .await
-                .is_err()
-            {
-                let guard = self.snapshots.lock().unwrap();
-                panic!("Timed out waiting for snapshot; recorded: {:#?}", *guard);
-            }
-        }
-    }
-}
-
-struct ListenerBridge(Arc<RecordingListener>);
-
-impl ObsEventListener for ListenerBridge {
-    fn on_state_snapshot(&self, snapshot: ObsStateSnapshot) {
-        self.0.snapshots.lock().unwrap().push(snapshot);
-        self.0.notify.notify_waiters();
-    }
-
-    fn on_audio_meters(&self, meters: Vec<ObsAudioMeter>) {
-        self.0.meters.lock().unwrap().push(meters);
-        self.0.notify.notify_waiters();
-    }
-
-    fn on_preview_frame(&self, _frame: obs_core::ObsPreviewFrame) {}
-
-    fn on_scene_thumbnail(&self, _scene_name: String, _jpeg_bytes: Vec<u8>) {}
-}
 
 #[derive(Clone)]
 struct MockInput {

@@ -13,6 +13,15 @@ if [[ -z "${ANDROID_NDK_HOME:-}" ]] && [[ -d "$ANDROID_HOME/ndk" ]]; then
     export ANDROID_NDK_HOME
 fi
 
+if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+    GIT_COMMON_DIR="$(git -C "$ROOT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    GIT_DIR="$(git -C "$ROOT_DIR" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    if [[ -n "$GIT_COMMON_DIR" && "$GIT_COMMON_DIR" != "$GIT_DIR" ]]; then
+        export CARGO_TARGET_DIR="$(dirname "$GIT_COMMON_DIR")/rust/target"
+    fi
+fi
+TARGET_DIR="${CARGO_TARGET_DIR:-$RUST_DIR/target}"
+
 cd "$RUST_DIR"
 
 cargo ndk -t arm64-v8a --platform 26 -o "$JNI_DIR" build --release -p obs-core
@@ -26,6 +35,6 @@ fi
 cargo build -p obs-core
 
 cargo run -p uniffi-bindgen -- generate \
-    --library "$RUST_DIR/target/debug/libobs_core.so" \
+    --library "$TARGET_DIR/debug/libobs_core.so" \
     --language kotlin \
     --out-dir "$KOTLIN_OUT"

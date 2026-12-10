@@ -1,3 +1,6 @@
+mod common;
+use common::{ListenerBridge, RecordingListener};
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -6,96 +9,12 @@ use std::time::Duration;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
-use obs_core::{ConnectionStatus, ObsController, ObsEventListener, ObsPreviewFrame, ObsStateSnapshot};
+use obs_core::{ConnectionStatus, ObsController};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::broadcast;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::Message;
-
-struct RecordingListener {
-    snapshots: Mutex<Vec<ObsStateSnapshot>>,
-    thumbnails: Mutex<Vec<(String, Vec<u8>)>>,
-    frames: Mutex<Vec<ObsPreviewFrame>>,
-    snapshot_notify: Notify,
-    thumbnail_notify: Notify,
-}
-
-impl RecordingListener {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            snapshots: Mutex::new(Vec::new()),
-            thumbnails: Mutex::new(Vec::new()),
-            frames: Mutex::new(Vec::new()),
-            snapshot_notify: Notify::new(),
-            thumbnail_notify: Notify::new(),
-        })
-    }
-
-    async fn wait_for_snapshot<F>(&self, predicate: F) -> ObsStateSnapshot
-    where
-        F: Fn(&ObsStateSnapshot) -> bool,
-    {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            {
-                let guard = self.snapshots.lock().unwrap();
-                if let Some(found) = guard.iter().rev().find(|s| predicate(s)) {
-                    return found.clone();
-                }
-            }
-            if tokio::time::timeout_at(deadline, self.snapshot_notify.notified())
-                .await
-                .is_err()
-            {
-                panic!("Timed out waiting for snapshot");
-            }
-        }
-    }
-
-    async fn wait_for_thumbnails<F>(&self, predicate: F)
-    where
-        F: Fn(&[(String, Vec<u8>)]) -> bool,
-    {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            {
-                let guard = self.thumbnails.lock().unwrap();
-                if predicate(&guard) {
-                    return;
-                }
-            }
-            if tokio::time::timeout_at(deadline, self.thumbnail_notify.notified())
-                .await
-                .is_err()
-            {
-                let guard = self.thumbnails.lock().unwrap();
-                let names: Vec<&str> = guard.iter().map(|(n, _)| n.as_str()).collect();
-                panic!("Timed out waiting for thumbnails; received: {:?}", names);
-            }
-        }
-    }
-}
-
-struct ListenerBridge(Arc<RecordingListener>);
-
-impl ObsEventListener for ListenerBridge {
-    fn on_state_snapshot(&self, snapshot: ObsStateSnapshot) {
-        self.0.snapshots.lock().unwrap().push(snapshot);
-        self.0.snapshot_notify.notify_waiters();
-    }
-
-    fn on_preview_frame(&self, frame: ObsPreviewFrame) {
-        self.0.frames.lock().unwrap().push(frame);
-    }
-
-    fn on_audio_meters(&self, _meters: Vec<obs_core::ObsAudioMeter>) {}
-
-    fn on_scene_thumbnail(&self, scene_name: String, jpeg_bytes: Vec<u8>) {
-        self.0.thumbnails.lock().unwrap().push((scene_name, jpeg_bytes));
-        self.0.thumbnail_notify.notify_waiters();
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ScreenshotRequest {

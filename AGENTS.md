@@ -17,5 +17,5 @@ Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/
 - Verification gate (Rust clippy/tests, `ADR-0002`/`GLOSSARY.md`/broadcast-token checks, UniFFI build, Android unit tests & lint): `./scripts/check.sh`
 - Signed release APK build & verification: `./scripts/release.sh`
 - Git pre-commit hook setup: `./scripts/install-hooks.sh`
-- Compose visual previews: start `android sidecar run compose-preview` if not running, then `android preview render`
+- After changing Compose UI, render affected `@Preview`s with `android preview render` (start `android sidecar run compose-preview` if not running)
 - Review standards: `CODING_STANDARDS.md`

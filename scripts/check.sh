@@ -29,9 +29,25 @@ if grep -rnE 'broadcast\.(previewGreen|programRed|warningAmber)\.copy\(' "$ROOT_
     exit 1
 fi
 
+echo "==> Checking Rust/Android version parity"
+RUST_VERSION="$(sed -nE 's/^version = "([^"]+)"/\1/p' "$ROOT_DIR/rust/obs-core/Cargo.toml" | head -n 1)"
+ANDROID_VERSION="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)"/\1/p' "$ROOT_DIR/android/app/build.gradle.kts" | head -n 1)"
+if [[ -z "$RUST_VERSION" || "$RUST_VERSION" != "$ANDROID_VERSION" ]]; then
+    echo "ERROR: Version mismatch: rust/obs-core/Cargo.toml ($RUST_VERSION) != android/app/build.gradle.kts ($ANDROID_VERSION)" >&2
+    exit 1
+fi
+
 if [[ "${1:-}" == "--fast" ]]; then
     echo "==> Fast static checks passed."
     exit 0
+fi
+
+if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
+    GIT_COMMON_DIR="$(git -C "$ROOT_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    GIT_DIR="$(git -C "$ROOT_DIR" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+    if [[ -n "$GIT_COMMON_DIR" && "$GIT_COMMON_DIR" != "$GIT_DIR" ]]; then
+        export CARGO_TARGET_DIR="$(dirname "$GIT_COMMON_DIR")/rust/target"
+    fi
 fi
 
 echo "==> Running Rust clippy & tests"

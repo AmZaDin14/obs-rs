@@ -1,3 +1,6 @@
+mod common;
+use common::{ListenerBridge, RecordingListener};
+
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -6,78 +9,15 @@ use std::time::{Duration, Instant};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
-use obs_core::{ConnectionStatus, ObsController, ObsEventListener, ObsStateSnapshot};
+use obs_core::{ConnectionStatus, ObsController};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::broadcast;
 use tokio_tungstenite::accept_async;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message;
-
-struct RecordingListener {
-    snapshots: Mutex<Vec<ObsStateSnapshot>>,
-    notify: Notify,
-}
-
-impl RecordingListener {
-    fn new() -> Arc<Self> {
-        Arc::new(Self {
-            snapshots: Mutex::new(Vec::new()),
-            notify: Notify::new(),
-        })
-    }
-
-    async fn wait_for_after<F>(&self, start_idx: usize, predicate: F) -> (usize, ObsStateSnapshot)
-    where
-        F: Fn(&ObsStateSnapshot) -> bool,
-    {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
-        loop {
-            {
-                let guard = self.snapshots.lock().unwrap();
-                if let Some((offset, found)) = guard
-                    .iter()
-                    .enumerate()
-                    .skip(start_idx)
-                    .find(|(_, s)| predicate(s))
-                {
-                    return (offset, found.clone());
-                }
-            }
-            if tokio::time::timeout_at(deadline, self.notify.notified())
-                .await
-                .is_err()
-            {
-                let guard = self.snapshots.lock().unwrap();
-                panic!("Timed out waiting for snapshot after {start_idx}; recorded: {:#?}", *guard);
-            }
-        }
-    }
-
-    async fn wait_for<F>(&self, predicate: F) -> ObsStateSnapshot
-    where
-        F: Fn(&ObsStateSnapshot) -> bool,
-    {
-        self.wait_for_after(0, predicate).await.1
-    }
-}
-
-struct ListenerBridge(Arc<RecordingListener>);
-
-impl ObsEventListener for ListenerBridge {
-    fn on_state_snapshot(&self, snapshot: ObsStateSnapshot) {
-        self.0.snapshots.lock().unwrap().push(snapshot);
-        self.0.notify.notify_waiters();
-    }
-
-    fn on_audio_meters(&self, _meters: Vec<obs_core::ObsAudioMeter>) {}
-
-    fn on_preview_frame(&self, _frame: obs_core::ObsPreviewFrame) {}
-
-    fn on_scene_thumbnail(&self, _scene_name: String, _jpeg_bytes: Vec<u8>) {}
-}
 
 struct MockState {
     password: Mutex<Option<String>>,
