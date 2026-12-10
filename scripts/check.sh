@@ -23,6 +23,17 @@ if grep -rnE 'Active Scene|Live Scene|Host Profile' "$ROOT_DIR/android/app/src/m
     exit 1
 fi
 
+echo "==> Checking broadcast token contrast (no translucent .copy() on fixed broadcast tokens)"
+if grep -rnE 'broadcast\.(previewGreen|programRed|warningAmber)\.copy\(' "$ROOT_DIR/android/app/src/main/kotlin/id"; then
+    echo "ERROR: Do not apply .copy() to fixed broadcast tokens; pair solid tokens with onPreviewGreen/onProgramRed/onWarningAmber" >&2
+    exit 1
+fi
+
+if [[ "${1:-}" == "--fast" ]]; then
+    echo "==> Fast static checks passed."
+    exit 0
+fi
+
 echo "==> Running Rust clippy & tests"
 (
     cd "$ROOT_DIR/rust"

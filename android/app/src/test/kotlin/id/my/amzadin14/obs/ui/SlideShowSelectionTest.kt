@@ -1,10 +1,10 @@
 package id.my.amzadin14.obs.ui
 
+import id.my.amzadin14.obs.data.emptyObsStateSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import uniffi.obs_core.ConnectionStatus
-import uniffi.obs_core.ObsStateSnapshot
 
 class SlideShowSelectionTest {
     private fun snapshot(
@@ -12,21 +12,13 @@ class SlideShowSelectionTest {
         studioModeEnabled: Boolean = false,
         programSlideshowInputs: List<String> = emptyList(),
         previewSlideshowInputs: List<String> = emptyList(),
-    ) = ObsStateSnapshot(
+    ) = emptyObsStateSnapshot(
         status = status,
         hostDisplay = "127.0.0.1:4455",
-        errorMessage = null,
-        scenes = emptyList(),
         programScene = "Program",
         previewScene = if (studioModeEnabled) "Preview" else null,
         studioModeEnabled = studioModeEnabled,
-        transitions = emptyList(),
-        currentTransition = null,
         activeEditScene = "Program",
-        sceneItems = emptyList(),
-        audioInputs = emptyList(),
-        sceneCollections = emptyList(),
-        currentSceneCollection = null,
         programSlideshowInputs = programSlideshowInputs,
         previewSlideshowInputs = previewSlideshowInputs,
     )

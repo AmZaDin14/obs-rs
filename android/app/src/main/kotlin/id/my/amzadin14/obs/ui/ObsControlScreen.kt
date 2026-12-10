@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import id.my.amzadin14.obs.data.AppSettings
 import id.my.amzadin14.obs.data.Host
 import id.my.amzadin14.obs.data.PreviewFrames
+import id.my.amzadin14.obs.data.emptyObsStateSnapshot
 import id.my.amzadin14.obs.ui.theme.LocalBroadcastColors
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -902,23 +903,17 @@ private val previewHost = Host(
 private fun ConnectedPreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
-                previewScene = null,
-                studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
                 activeEditScene = "Presentation Slides",
                 sceneItems = previewSceneItems,
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -933,10 +928,9 @@ private fun ConnectedPreview() {
 private fun StudioModePreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
                 previewScene = "Main Camera",
@@ -945,11 +939,8 @@ private fun StudioModePreview() {
                 currentTransition = "Fade",
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -964,10 +955,9 @@ private fun StudioModePreview() {
 private fun CollapsedPreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
                 previewScene = "Main Camera",
@@ -976,11 +966,8 @@ private fun CollapsedPreview() {
                 currentTransition = "Fade",
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -996,10 +983,9 @@ private fun CollapsedPreview() {
 private fun SourcesStudioModePreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
                 previewScene = "Main Camera",
@@ -1008,11 +994,8 @@ private fun SourcesStudioModePreview() {
                 currentTransition = "Fade",
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1028,23 +1011,9 @@ private fun SourcesStudioModePreview() {
 private fun EmptyStatePreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
-                status = ConnectionStatus.DISCONNECTED,
-                hostDisplay = null,
-                errorMessage = null,
-                scenes = emptyList(),
-                programScene = null,
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
-                activeEditScene = null,
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
+            state = emptyObsStateSnapshot(
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = emptyList(),
@@ -1059,23 +1028,11 @@ private fun EmptyStatePreview() {
 private fun ReconnectingPreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.RECONNECTING,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
-                scenes = emptyList(),
-                programScene = null,
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
-                activeEditScene = null,
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1090,23 +1047,12 @@ private fun ReconnectingPreview() {
 private fun AuthFailedPreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.AUTH_FAILED,
                 hostDisplay = "192.168.1.50:4455",
                 errorMessage = "Authentication failed (4009). Verify your OBS WebSocket password.",
-                scenes = emptyList(),
-                programScene = null,
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
-                activeEditScene = null,
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1132,10 +1078,9 @@ private fun AuthFailedPreview() {
 private fun LandscapeTwoPanePreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
                 previewScene = "Main Camera",
@@ -1144,11 +1089,8 @@ private fun LandscapeTwoPanePreview() {
                 currentTransition = "Fade",
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1163,10 +1105,9 @@ private fun LandscapeTwoPanePreview() {
 private fun StudioModeLargeFontPreview() {
     ObsControlTheme(dynamicColor = false) {
         ObsControlScreen(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
                 previewScene = "Main Camera",
@@ -1175,11 +1116,8 @@ private fun StudioModeLargeFontPreview() {
                 currentTransition = "Fade",
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
-                audioInputs = emptyList(),
                 sceneCollections = listOf("Main Event", "Backup Deck"),
                 currentSceneCollection = "Main Event",
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),

@@ -5,11 +5,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import uniffi.obs_core.ConnectionStatus
+import uniffi.obs_core.ObsAudioInput
 import uniffi.obs_core.ObsAudioMeter
 import uniffi.obs_core.ObsController
 import uniffi.obs_core.ObsEventListener
 import uniffi.obs_core.ObsMediaAction
 import uniffi.obs_core.ObsPreviewFrame
+import uniffi.obs_core.ObsScene
+import uniffi.obs_core.ObsSceneItem
 import uniffi.obs_core.ObsSceneItemKind
 import uniffi.obs_core.ObsStateSnapshot
 import uniffi.obs_core.ObsWsUri
@@ -50,27 +53,44 @@ interface ObsRepository {
     fun parseObswsUri(raw: String): Result<ObsWsUri>
 }
 
+fun emptyObsStateSnapshot(
+    status: ConnectionStatus = ConnectionStatus.DISCONNECTED,
+    hostDisplay: String? = null,
+    errorMessage: String? = null,
+    scenes: List<ObsScene> = emptyList(),
+    programScene: String? = null,
+    previewScene: String? = null,
+    studioModeEnabled: Boolean = false,
+    transitions: List<String> = emptyList(),
+    currentTransition: String? = null,
+    activeEditScene: String? = null,
+    sceneItems: List<ObsSceneItem> = emptyList(),
+    audioInputs: List<ObsAudioInput> = emptyList(),
+    sceneCollections: List<String> = emptyList(),
+    currentSceneCollection: String? = null,
+    programSlideshowInputs: List<String> = emptyList(),
+    previewSlideshowInputs: List<String> = emptyList(),
+): ObsStateSnapshot = ObsStateSnapshot(
+    status = status,
+    hostDisplay = hostDisplay,
+    errorMessage = errorMessage,
+    scenes = scenes,
+    programScene = programScene,
+    previewScene = previewScene,
+    studioModeEnabled = studioModeEnabled,
+    transitions = transitions,
+    currentTransition = currentTransition,
+    activeEditScene = activeEditScene,
+    sceneItems = sceneItems,
+    audioInputs = audioInputs,
+    sceneCollections = sceneCollections,
+    currentSceneCollection = currentSceneCollection,
+    programSlideshowInputs = programSlideshowInputs,
+    previewSlideshowInputs = previewSlideshowInputs,
+)
+
 class RustObsRepository : ObsRepository {
-    private val _state = MutableStateFlow(
-        ObsStateSnapshot(
-            status = ConnectionStatus.DISCONNECTED,
-            hostDisplay = null,
-            errorMessage = null,
-            scenes = emptyList(),
-            programScene = null,
-            previewScene = null,
-            studioModeEnabled = false,
-            transitions = emptyList(),
-            currentTransition = null,
-            activeEditScene = null,
-            sceneItems = emptyList(),
-            audioInputs = emptyList(),
-            sceneCollections = emptyList(),
-            currentSceneCollection = null,
-            programSlideshowInputs = emptyList(),
-            previewSlideshowInputs = emptyList(),
-        )
-    )
+    private val _state = MutableStateFlow(emptyObsStateSnapshot())
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
 
     private val _previewFrames = MutableStateFlow(PreviewFrames())

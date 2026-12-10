@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import id.my.amzadin14.obs.data.ObsAudioMath
 import id.my.amzadin14.obs.ui.theme.LocalBroadcastColors
+import id.my.amzadin14.obs.data.emptyObsStateSnapshot
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -479,23 +480,12 @@ private val previewAudioMeters = mapOf(
 private fun AudioMixerActivePreview() {
     ObsControlTheme(dynamicColor = false) {
         AudioMixerPane(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
-                scenes = emptyList(),
                 programScene = "Main Camera",
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
                 activeEditScene = "Main Camera",
-                sceneItems = emptyList(),
                 audioInputs = previewAudioInputs,
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(previewAudioMeters),
             onOpenConnect = {},
@@ -512,23 +502,12 @@ private fun AudioMixerActivePreview() {
 private fun AudioMixerLockedPreview() {
     ObsControlTheme(dynamicColor = false) {
         AudioMixerPane(
-            state = ObsStateSnapshot(
+            state = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "192.168.1.50:4455",
-                errorMessage = null,
-                scenes = emptyList(),
                 programScene = "Main Camera",
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
                 activeEditScene = "Main Camera",
-                sceneItems = emptyList(),
                 audioInputs = previewAudioInputs,
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             audioMetersFlow = MutableStateFlow(previewAudioMeters),
             onOpenConnect = {},

@@ -15,33 +15,23 @@ import uniffi.obs_core.ObsPreviewFrame
 import uniffi.obs_core.ObsScene
 import uniffi.obs_core.ObsSceneItem
 import uniffi.obs_core.ObsSceneItemKind
-import uniffi.obs_core.ObsStateSnapshot
 import uniffi.obs_core.PreviewTarget
 
 class FakeObsRepositoryTest {
     @Test
     fun setProgramSceneUpdatesStateSnapshot() = runTest {
         val repo = FakeObsRepository(
-            ObsStateSnapshot(
+            emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "127.0.0.1:4455",
-                errorMessage = null,
                 scenes = listOf(
                     ObsScene("Camera 1", 0u),
                     ObsScene("Slides", 1u),
                 ),
                 programScene = "Camera 1",
-                previewScene = null,
-                studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade"),
                 currentTransition = "Fade",
                 activeEditScene = "Camera 1",
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -53,27 +43,18 @@ class FakeObsRepositoryTest {
     @Test
     fun studioModePreviewTakeAndTransitionUpdateState() = runTest {
         val repo = FakeObsRepository(
-            ObsStateSnapshot(
+            emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "127.0.0.1:4455",
-                errorMessage = null,
                 scenes = listOf(
                     ObsScene("Camera 1", 0u),
                     ObsScene("Slides", 1u),
                     ObsScene("Break", 2u),
                 ),
                 programScene = "Camera 1",
-                previewScene = null,
-                studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
                 activeEditScene = "Camera 1",
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -98,26 +79,7 @@ class FakeObsRepositoryTest {
 
     @Test
     fun connectAndDisconnectUpdateConnectionStatus() = runTest {
-        val repo = FakeObsRepository(
-            ObsStateSnapshot(
-                status = ConnectionStatus.DISCONNECTED,
-                hostDisplay = null,
-                errorMessage = null,
-                scenes = emptyList(),
-                programScene = null,
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
-                activeEditScene = null,
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
-            )
-        )
+        val repo = FakeObsRepository(emptyObsStateSnapshot())
 
         repo.connect("192.168.1.50", 4455, "secret")
         assertEquals(ConnectionStatus.CONNECTING, repo.state.first().status)
@@ -131,10 +93,9 @@ class FakeObsRepositoryTest {
     @Test
     fun previewPollingAndFramesUpdateIndependently() = runTest {
         val repo = FakeObsRepository(
-            ObsStateSnapshot(
+            emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "127.0.0.1:4455",
-                errorMessage = null,
                 scenes = listOf(ObsScene("Slides", 0u)),
                 programScene = "Slides",
                 previewScene = "Main Camera",
@@ -142,12 +103,6 @@ class FakeObsRepositoryTest {
                 transitions = listOf("Cut", "Fade"),
                 currentTransition = "Fade",
                 activeEditScene = "Main Camera",
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -168,14 +123,11 @@ class FakeObsRepositoryTest {
     @Test
     fun setSceneItemEnabledUpdatesTopLevelAndGroupChild() = runTest {
         val repo = FakeObsRepository(
-            ObsStateSnapshot(
+            emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "127.0.0.1:4455",
-                errorMessage = null,
                 scenes = listOf(ObsScene("Slides", 0u)),
                 programScene = "Slides",
-                previewScene = null,
-                studioModeEnabled = false,
                 transitions = listOf("Fade"),
                 currentTransition = "Fade",
                 activeEditScene = "Slides",
@@ -209,11 +161,6 @@ class FakeObsRepositoryTest {
                         ),
                     ),
                 ),
-                audioInputs = emptyList(),
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             )
         )
 
@@ -227,18 +174,11 @@ class FakeObsRepositoryTest {
     @Test
     fun audioMixerMuteVolumeAndMeterToggleUpdateRepositoryState() = runTest {
         val repo = FakeObsRepository(
-            initialSnapshot = ObsStateSnapshot(
+            initialSnapshot = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "127.0.0.1:4455",
-                errorMessage = null,
-                scenes = emptyList(),
                 programScene = "Main",
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
                 activeEditScene = "Main",
-                sceneItems = emptyList(),
                 audioInputs = listOf(
                     ObsAudioInput(
                         name = "Mic/Aux",
@@ -249,10 +189,6 @@ class FakeObsRepositoryTest {
                         inProgramScene = false,
                     )
                 ),
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             ),
             initialMeters = mapOf(
                 "Mic/Aux" to ObsAudioMeter(
@@ -281,23 +217,11 @@ class FakeObsRepositoryTest {
     @Test
     fun triggerMediaActionRecordsDispatches() = runTest {
         val repo = FakeObsRepository(
-            initialSnapshot = ObsStateSnapshot(
+            initialSnapshot = emptyObsStateSnapshot(
                 status = ConnectionStatus.CONNECTED,
                 hostDisplay = "127.0.0.1:4455",
-                errorMessage = null,
-                scenes = emptyList(),
                 programScene = "Slides",
-                previewScene = null,
-                studioModeEnabled = false,
-                transitions = emptyList(),
-                currentTransition = null,
                 activeEditScene = "Slides",
-                sceneItems = emptyList(),
-                audioInputs = emptyList(),
-                sceneCollections = emptyList(),
-                currentSceneCollection = null,
-                programSlideshowInputs = emptyList(),
-                previewSlideshowInputs = emptyList(),
             )
         )
 

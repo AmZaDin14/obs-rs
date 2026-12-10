@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import id.my.amzadin14.obs.data.emptyObsStateSnapshot
 import id.my.amzadin14.obs.ui.theme.LocalBroadcastColors
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
 import uniffi.obs_core.ConnectionStatus
@@ -432,23 +433,18 @@ private fun SourcesNormalModePreview() {
     ObsControlTheme(dynamicColor = false) {
         Surface {
             SourcesPane(
-                state = ObsStateSnapshot(
+                state = emptyObsStateSnapshot(
                     status = ConnectionStatus.CONNECTED,
                     hostDisplay = "192.168.1.50:4455",
-                    errorMessage = null,
                     scenes = previewScenes,
                     programScene = "Presentation Slides",
-                    previewScene = null,
-                    studioModeEnabled = false,
                     transitions = listOf("Cut", "Fade"),
                     currentTransition = "Fade",
                     activeEditScene = "Presentation Slides",
                     sceneItems = previewSceneItems,
-                    audioInputs = emptyList(),
                     sceneCollections = listOf("Main Event", "Backup Deck"),
                     currentSceneCollection = "Main Event",
                     programSlideshowInputs = listOf("Main Deck", "Nested Deck"),
-                    previewSlideshowInputs = emptyList(),
                 ),
                 onOpenConnect = {},
                 onSetSceneItemEnabled = { _, _, _ -> },
