@@ -1,0 +1,29 @@
+# Rust
+/rust/target/
+target/
+**/*.rs.bk
+
+# Android / Gradle
+/android/.gradle/
+/android/build/
+/android/*/build/
+/android/local.properties
+/android/.idea/
+/android/*.iml
+*.apk
+*.aab
+*.dex
+*.class
+*.keystore
+*.jks
+
+# Generated UniFFI / NDK outputs
+/android/app/src/main/jniLibs/
+/android/app/src/main/java/uniffi/
+/android/app/src/main/kotlin/uniffi/
+
+# OS / Editor
+.DS_Store
+*~
+*.swp
+.vscode/
