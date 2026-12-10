@@ -58,6 +58,10 @@ pub struct ObsStateSnapshot {
     pub error_message: Option<String>,
     pub scenes: Vec<ObsScene>,
     pub program_scene: Option<String>,
+    pub preview_scene: Option<String>,
+    pub studio_mode_enabled: bool,
+    pub transitions: Vec<String>,
+    pub current_transition: Option<String>,
     pub audio_inputs: Vec<ObsAudioInput>,
 }
 
@@ -69,6 +73,10 @@ impl Default for ObsStateSnapshot {
             error_message: None,
             scenes: Vec::new(),
             program_scene: None,
+            preview_scene: None,
+            studio_mode_enabled: false,
+            transitions: Vec::new(),
+            current_transition: None,
             audio_inputs: Vec::new(),
         }
     }
@@ -150,6 +158,10 @@ impl ObsController {
             s.error_message = None;
             s.scenes.clear();
             s.program_scene = None;
+            s.preview_scene = None;
+            s.studio_mode_enabled = false;
+            s.transitions.clear();
+            s.current_transition = None;
             s.audio_inputs.clear();
         });
 
@@ -200,24 +212,21 @@ impl ObsController {
                 })
                 .collect();
             let program_scene = scene_list.current_program_scene.map(|s| s.name);
+            let preview_scene = scene_list.current_preview_scene.map(|s| s.name);
+            let studio_mode_enabled = client.ui().studio_mode_enabled().await.unwrap_or(false);
+            let (transitions, current_transition) = match client.transitions().list().await {
+                Ok(list) => (
+                    list.transitions.into_iter().map(|t| t.id.name).collect(),
+                    list.current_scene_transition.map(|t| t.name),
+                ),
+                Err(_) => (Vec::new(), None),
+            };
             let audio_inputs = fetch_audio_inputs(&client, program_scene.as_deref()).await;
 
             let events = client.events();
             let client = Arc::new(client);
             if meters_enabled.load(Ordering::Relaxed) {
                 let _ = client.reidentify(desired_subscriptions(true)).await;
-            }
-
-            {
-                let mut guard = snapshot.lock().unwrap();
-                guard.status = ConnectionStatus::Connected;
-                guard.error_message = None;
-                guard.scenes = scenes;
-                guard.program_scene = program_scene;
-                guard.audio_inputs = audio_inputs;
-                let snap = guard.clone();
-                drop(guard);
-                listener.on_state_snapshot(snap);
             }
 
             let listener_ev = listener.clone();
@@ -255,6 +264,24 @@ impl ObsController {
                                 for input in &mut guard.audio_inputs {
                                     input.in_program_scene = active_sources.contains(&input.name);
                                 }
+                                Some(guard.clone())
+                            }
+                            Event::CurrentPreviewSceneChanged { id } => {
+                                let mut guard = snapshot_ev.lock().unwrap();
+                                guard.preview_scene = Some(id.name);
+                                Some(guard.clone())
+                            }
+                            Event::StudioModeStateChanged { enabled } => {
+                                let mut guard = snapshot_ev.lock().unwrap();
+                                guard.studio_mode_enabled = enabled;
+                                if !enabled {
+                                    guard.preview_scene = None;
+                                }
+                                Some(guard.clone())
+                            }
+                            Event::CurrentSceneTransitionChanged { id } => {
+                                let mut guard = snapshot_ev.lock().unwrap();
+                                guard.current_transition = Some(id.name);
                                 Some(guard.clone())
                             }
                             Event::SceneListChanged { scenes } => {
@@ -341,6 +368,22 @@ impl ObsController {
                 client,
                 task: event_task,
             });
+
+            {
+                let mut guard = snapshot.lock().unwrap();
+                guard.status = ConnectionStatus::Connected;
+                guard.error_message = None;
+                guard.scenes = scenes;
+                guard.program_scene = program_scene;
+                guard.preview_scene = preview_scene;
+                guard.studio_mode_enabled = studio_mode_enabled;
+                guard.transitions = transitions;
+                guard.current_transition = current_transition;
+                guard.audio_inputs = audio_inputs;
+                let snap = guard.clone();
+                drop(guard);
+                listener.on_state_snapshot(snap);
+            }
         });
 
         *self.connect_task.lock().unwrap() = Some(handle);
@@ -353,34 +396,48 @@ impl ObsController {
             s.error_message = None;
             s.scenes.clear();
             s.program_scene = None;
+            s.preview_scene = None;
+            s.studio_mode_enabled = false;
+            s.transitions.clear();
+            s.current_transition = None;
             s.audio_inputs.clear();
         });
     }
 
     pub fn set_program_scene(&self, scene_name: String) {
-        let client = self
-            .session
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|s| s.client.clone());
-        let Some(client) = client else {
-            return;
-        };
-        let listener = self.listener.clone();
-        let snapshot = self.snapshot.clone();
-        self.runtime.as_ref().unwrap().spawn(async move {
-            if let Err(err) = client
+        self.spawn_command(move |client| async move {
+            client
                 .scenes()
                 .set_current_program_scene(scene_name.as_str())
                 .await
-            {
-                let mut guard = snapshot.lock().unwrap();
-                guard.error_message = Some(err.to_string());
-                let snap = guard.clone();
-                drop(guard);
-                listener.on_state_snapshot(snap);
-            }
+        });
+    }
+
+    pub fn set_preview_scene(&self, scene_name: String) {
+        self.spawn_command(move |client| async move {
+            client
+                .scenes()
+                .set_current_preview_scene(scene_name.as_str())
+                .await
+        });
+    }
+
+    pub fn set_studio_mode_enabled(&self, enabled: bool) {
+        self.spawn_command(move |client| async move {
+            client.ui().set_studio_mode_enabled(enabled).await
+        });
+    }
+
+    pub fn trigger_take(&self) {
+        self.spawn_command(|client| async move { client.transitions().trigger().await });
+    }
+
+    pub fn set_transition(&self, transition_name: String) {
+        self.spawn_command(move |client| async move {
+            client
+                .transitions()
+                .set_current(transition_name.as_str())
+                .await
         });
     }
 
@@ -537,6 +594,33 @@ impl ObsController {
             session.task.abort();
         }
         self.volume_drags.lock().unwrap().clear();
+    }
+
+    fn spawn_command<F, Fut>(&self, op: F)
+    where
+        F: FnOnce(Arc<obws::Client>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = obws::error::Result<()>> + Send + 'static,
+    {
+        let client = self
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.client.clone());
+        let Some(client) = client else {
+            return;
+        };
+        let listener = self.listener.clone();
+        let snapshot = self.snapshot.clone();
+        self.runtime.as_ref().unwrap().spawn(async move {
+            if let Err(err) = op(client).await {
+                let mut guard = snapshot.lock().unwrap();
+                guard.error_message = Some(err.to_string());
+                let snap = guard.clone();
+                drop(guard);
+                listener.on_state_snapshot(snap);
+            }
+        });
     }
 
     fn update_snapshot<F>(&self, f: F)

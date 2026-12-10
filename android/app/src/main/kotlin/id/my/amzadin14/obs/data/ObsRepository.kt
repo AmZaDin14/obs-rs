@@ -19,6 +19,10 @@ interface ObsRepository {
     fun connect(host: String, port: Int, password: String?)
     fun disconnect()
     fun setProgramScene(sceneName: String)
+    fun setPreviewScene(sceneName: String)
+    fun setStudioModeEnabled(enabled: Boolean)
+    fun triggerTake()
+    fun setTransition(transitionName: String)
     fun setInputMuted(inputName: String, muted: Boolean)
     fun setInputVolume(inputName: String, faderPos: Float)
     fun finishInputVolumeDrag(inputName: String)
@@ -33,6 +37,10 @@ class RustObsRepository : ObsRepository {
             errorMessage = null,
             scenes = emptyList(),
             programScene = null,
+            previewScene = null,
+            studioModeEnabled = false,
+            transitions = emptyList(),
+            currentTransition = null,
             audioInputs = emptyList(),
         )
     )
@@ -61,6 +69,22 @@ class RustObsRepository : ObsRepository {
 
     override fun setProgramScene(sceneName: String) {
         controller.setProgramScene(sceneName)
+    }
+
+    override fun setPreviewScene(sceneName: String) {
+        controller.setPreviewScene(sceneName)
+    }
+
+    override fun setStudioModeEnabled(enabled: Boolean) {
+        controller.setStudioModeEnabled(enabled)
+    }
+
+    override fun triggerTake() {
+        controller.triggerTake()
+    }
+
+    override fun setTransition(transitionName: String) {
+        controller.setTransition(transitionName)
     }
 
     override fun setInputMuted(inputName: String, muted: Boolean) {
@@ -116,6 +140,10 @@ class FakeObsRepository(
                 errorMessage = null,
                 scenes = emptyList(),
                 programScene = null,
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = emptyList(),
+                currentTransition = null,
                 audioInputs = emptyList(),
             )
         }
@@ -124,6 +152,29 @@ class FakeObsRepository(
 
     override fun setProgramScene(sceneName: String) {
         _state.update { it.copy(programScene = sceneName) }
+    }
+
+    override fun setPreviewScene(sceneName: String) {
+        _state.update { it.copy(previewScene = sceneName) }
+    }
+
+    override fun setStudioModeEnabled(enabled: Boolean) {
+        _state.update {
+            it.copy(
+                studioModeEnabled = enabled,
+                previewScene = if (enabled) it.previewScene ?: it.programScene else null,
+            )
+        }
+    }
+
+    override fun triggerTake() {
+        _state.update {
+            it.copy(programScene = it.previewScene ?: it.programScene)
+        }
+    }
+
+    override fun setTransition(transitionName: String) {
+        _state.update { it.copy(currentTransition = transitionName) }
     }
 
     override fun setInputMuted(inputName: String, muted: Boolean) {
