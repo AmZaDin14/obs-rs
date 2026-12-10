@@ -22,13 +22,9 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -374,52 +370,17 @@ private fun SceneItemRow(
             }
 
             if (isSlideShow) {
-                SlideShowInlineControls(
+                SlideShowTransportButtons(
                     sourceName = item.sourceName,
-                    onTriggerMediaAction = onTriggerMediaAction,
+                    onPrevious = { onTriggerMediaAction(ObsMediaAction.PREVIOUS) },
+                    onNext = { onTriggerMediaAction(ObsMediaAction.NEXT) },
+                    onRestartRequest = { onTriggerMediaAction(ObsMediaAction.RESTART) },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 44.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun SlideShowInlineControls(
-    sourceName: String,
-    onTriggerMediaAction: (ObsMediaAction) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FilledTonalIconButton(
-            onClick = { onTriggerMediaAction(ObsMediaAction.PREVIOUS) },
-            modifier = Modifier
-                .size(48.dp)
-                .semantics { contentDescription = "Previous slide for $sourceName" },
-        ) {
-            Icon(imageVector = Icons.Rounded.SkipPrevious, contentDescription = null)
-        }
-        FilledTonalIconButton(
-            onClick = { onTriggerMediaAction(ObsMediaAction.NEXT) },
-            modifier = Modifier
-                .size(48.dp)
-                .semantics { contentDescription = "Next slide for $sourceName" },
-        ) {
-            Icon(imageVector = Icons.Rounded.SkipNext, contentDescription = null)
-        }
-        IconButton(
-            onClick = { onTriggerMediaAction(ObsMediaAction.RESTART) },
-            modifier = Modifier
-                .size(48.dp)
-                .semantics { contentDescription = "Restart slide show $sourceName" },
-        ) {
-            Icon(imageVector = Icons.Rounded.RestartAlt, contentDescription = null)
         }
     }
 }

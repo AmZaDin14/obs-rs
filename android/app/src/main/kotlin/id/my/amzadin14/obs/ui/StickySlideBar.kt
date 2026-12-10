@@ -180,59 +180,77 @@ internal fun StickySlideBar(
 
                 if (target.source == SlideShowTargetSource.Preview) {
                     Surface(
-                        color = broadcast.previewGreen.copy(alpha = 0.16f),
+                        color = broadcast.previewGreen,
+                        contentColor = broadcast.onPreviewGreen,
                         shape = RoundedCornerShape(6.dp),
                     ) {
                         Text(
                             text = "PVW",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = broadcast.previewGreen,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledTonalIconButton(
-                        onClick = {
-                            onTriggerMediaAction(target.selectedInput, ObsMediaAction.PREVIOUS)
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics {
-                                contentDescription = "Previous slide for ${target.selectedInput}"
-                            },
-                    ) {
-                        Icon(imageVector = Icons.Rounded.SkipPrevious, contentDescription = null)
-                    }
-                    FilledTonalIconButton(
-                        onClick = {
-                            onTriggerMediaAction(target.selectedInput, ObsMediaAction.NEXT)
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics {
-                                contentDescription = "Next slide for ${target.selectedInput}"
-                            },
-                    ) {
-                        Icon(imageVector = Icons.Rounded.SkipNext, contentDescription = null)
-                    }
-                    IconButton(
-                        onClick = { pendingRestartInputName = target.selectedInput },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics {
-                                contentDescription = "Restart slide show ${target.selectedInput}"
-                            },
-                    ) {
-                        Icon(imageVector = Icons.Rounded.RestartAlt, contentDescription = null)
-                    }
-                }
+                SlideShowTransportButtons(
+                    sourceName = target.selectedInput,
+                    onPrevious = {
+                        onTriggerMediaAction(target.selectedInput, ObsMediaAction.PREVIOUS)
+                    },
+                    onNext = {
+                        onTriggerMediaAction(target.selectedInput, ObsMediaAction.NEXT)
+                    },
+                    onRestartRequest = { pendingRestartInputName = target.selectedInput },
+                )
             }
+        }
+    }
+}
+
+@Composable
+internal fun SlideShowTransportButtons(
+    sourceName: String,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onRestartRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = horizontalArrangement,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        FilledTonalIconButton(
+            onClick = onPrevious,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = "Previous slide for $sourceName"
+                },
+        ) {
+            Icon(imageVector = Icons.Rounded.SkipPrevious, contentDescription = null)
+        }
+        FilledTonalIconButton(
+            onClick = onNext,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = "Next slide for $sourceName"
+                },
+        ) {
+            Icon(imageVector = Icons.Rounded.SkipNext, contentDescription = null)
+        }
+        IconButton(
+            onClick = onRestartRequest,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = "Restart slide show $sourceName"
+                },
+        ) {
+            Icon(imageVector = Icons.Rounded.RestartAlt, contentDescription = null)
         }
     }
 }
