@@ -64,7 +64,16 @@ class MainActivity : ComponentActivity() {
                         activeHostId = null
                         repository.disconnect()
                     },
-                    onSelectScene = repository::setProgramScene,
+                    onSelectScene = { sceneName ->
+                        if (state.studioModeEnabled) {
+                            repository.setPreviewScene(sceneName)
+                        } else {
+                            repository.setProgramScene(sceneName)
+                        }
+                    },
+                    onToggleStudioMode = repository::setStudioModeEnabled,
+                    onTriggerTake = repository::triggerTake,
+                    onSelectTransition = repository::setTransition,
                     onParseObswsUri = repository::parseObswsUri,
                 )
             }

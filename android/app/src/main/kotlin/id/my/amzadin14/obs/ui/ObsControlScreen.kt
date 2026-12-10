@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,18 +22,28 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -90,6 +101,9 @@ fun ObsControlScreen(
     onDeleteHost: (Host) -> Unit,
     onDisconnect: () -> Unit,
     onSelectScene: (String) -> Unit,
+    onToggleStudioMode: (Boolean) -> Unit,
+    onTriggerTake: () -> Unit,
+    onSelectTransition: (String) -> Unit,
     onParseObswsUri: (String) -> Result<ObsWsUri>,
     modifier: Modifier = Modifier,
 ) {
@@ -98,6 +112,7 @@ fun ObsControlScreen(
     var showHostForm by rememberSaveable { mutableStateOf(false) }
     var editingHostId by rememberSaveable { mutableStateOf<String?>(null) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
+    val isConnected = state.status == ConnectionStatus.CONNECTED
 
     val activeHost = remember(hosts, activeHostId) {
         hosts.firstOrNull { it.id == activeHostId }
@@ -132,6 +147,13 @@ fun ObsControlScreen(
                     }
                 },
                 actions = {
+                    if (isConnected) {
+                        StudioModeToggleChip(
+                            enabled = state.studioModeEnabled,
+                            onToggle = { onToggleStudioMode(!state.studioModeEnabled) },
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
                     ConnectionStatusPill(
                         status = state.status,
                         onClick = { showHostsSheet = true },
@@ -141,19 +163,30 @@ fun ObsControlScreen(
             )
         },
         bottomBar = {
-            NavigationBar {
-                DeckTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                            )
-                        },
-                        label = { Text(tab.label) },
+            Column {
+                if (isConnected && state.studioModeEnabled) {
+                    StudioModeTakeBar(
+                        previewScene = state.previewScene,
+                        transitions = state.transitions,
+                        currentTransition = state.currentTransition,
+                        onTriggerTake = onTriggerTake,
+                        onSelectTransition = onSelectTransition,
                     )
+                }
+                NavigationBar {
+                    DeckTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = selectedTab == tab,
+                            onClick = { selectedTab = tab },
+                            icon = {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                )
+                            },
+                            label = { Text(tab.label) },
+                        )
+                    }
                 }
             }
         },
@@ -260,6 +293,161 @@ fun ObsControlScreen(
                 showHostForm = true
             },
         )
+    }
+}
+
+@Composable
+private fun StudioModeToggleChip(
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val broadcast = LocalBroadcastColors.current
+    FilterChip(
+        selected = enabled,
+        onClick = onToggle,
+        label = {
+            Text(
+                text = "Studio",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Rounded.ViewWeek,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = broadcast.previewGreen,
+            selectedLabelColor = broadcast.onPreviewGreen,
+            selectedLeadingIconColor = broadcast.onPreviewGreen,
+        ),
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .semantics {
+                selected = enabled
+                contentDescription = if (enabled) "Studio Mode enabled" else "Studio Mode disabled"
+            },
+    )
+}
+
+@Composable
+private fun StudioModeTakeBar(
+    previewScene: String?,
+    transitions: List<String>,
+    currentTransition: String?,
+    onTriggerTake: () -> Unit,
+    onSelectTransition: (String) -> Unit,
+) {
+    val broadcast = LocalBroadcastColors.current
+    var showTransitionMenu by rememberSaveable { mutableStateOf(false) }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 3.dp,
+    ) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box {
+                    OutlinedButton(
+                        onClick = { showTransitionMenu = true },
+                        enabled = transitions.isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 52.dp)
+                            .semantics {
+                                contentDescription = "Transition: ${currentTransition ?: "None"}"
+                            },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = currentTransition ?: "Transition",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showTransitionMenu,
+                        onDismissRequest = { showTransitionMenu = false },
+                    ) {
+                        transitions.forEach { transition ->
+                            val isCurrent = transition == currentTransition
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = transition,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                                trailingIcon = if (isCurrent) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    showTransitionMenu = false
+                                    onSelectTransition(transition)
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onTriggerTake,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = broadcast.programRed,
+                        contentColor = broadcast.onProgramRed,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .semantics {
+                            contentDescription = if (previewScene != null) {
+                                "TAKE $previewScene to Program Scene"
+                            } else {
+                                "TAKE Preview Scene to Program Scene"
+                            }
+                        },
+                ) {
+                    Text(
+                        text = "TAKE",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -379,9 +567,11 @@ private fun ScenesPane(
     ) {
         items(state.scenes, key = { it.name }) { scene ->
             val isProgram = scene.name == state.programScene
+            val isPreview = state.studioModeEnabled && scene.name == state.previewScene
             SceneTile(
                 scene = scene,
                 isProgram = isProgram,
+                isPreview = isPreview,
                 onClick = { onSelectScene(scene.name) },
             )
         }
@@ -392,6 +582,7 @@ private fun ScenesPane(
 private fun SceneTile(
     scene: ObsScene,
     isProgram: Boolean,
+    isPreview: Boolean,
     onClick: () -> Unit,
 ) {
     val broadcast = LocalBroadcastColors.current
@@ -399,14 +590,27 @@ private fun SceneTile(
     val contentColor: Color
     val border: BorderStroke?
 
-    if (isProgram) {
-        containerColor = broadcast.programRed
-        contentColor = broadcast.onProgramRed
-        border = null
-    } else {
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        contentColor = MaterialTheme.colorScheme.onSurface
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    when {
+        isProgram && isPreview -> {
+            containerColor = broadcast.programRed
+            contentColor = broadcast.onProgramRed
+            border = BorderStroke(3.dp, broadcast.previewGreen)
+        }
+        isProgram -> {
+            containerColor = broadcast.programRed
+            contentColor = broadcast.onProgramRed
+            border = null
+        }
+        isPreview -> {
+            containerColor = broadcast.previewGreen
+            contentColor = broadcast.onPreviewGreen
+            border = null
+        }
+        else -> {
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            contentColor = MaterialTheme.colorScheme.onSurface
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        }
     }
 
     Card(
@@ -421,11 +625,12 @@ private fun SceneTile(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 76.dp)
             .semantics {
-                selected = isProgram
-                contentDescription = if (isProgram) {
-                    "Program Scene ${scene.name}"
-                } else {
-                    "Scene ${scene.name}"
+                selected = isProgram || isPreview
+                contentDescription = when {
+                    isProgram && isPreview -> "Program and Preview Scene ${scene.name}"
+                    isProgram -> "Program Scene ${scene.name}"
+                    isPreview -> "Preview Scene ${scene.name}"
+                    else -> "Scene ${scene.name}"
                 }
             },
     ) {
@@ -435,19 +640,49 @@ private fun SceneTile(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            if (isProgram) {
-                Text(
-                    text = "PROGRAM",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = contentColor,
-                )
+            if (isProgram || isPreview) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isProgram) {
+                        Text(
+                            text = "PROGRAM",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = contentColor,
+                        )
+                    }
+                    if (isPreview) {
+                        if (isProgram) {
+                            Surface(
+                                color = broadcast.previewGreen,
+                                contentColor = broadcast.onPreviewGreen,
+                                shape = RoundedCornerShape(4.dp),
+                            ) {
+                                Text(
+                                    text = "PREVIEW",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "PREVIEW",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = contentColor,
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(4.dp))
             }
             Text(
                 text = scene.name,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (isProgram) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (isProgram || isPreview) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -689,8 +924,8 @@ private val previewHost = Host(
     autoConnect = true,
 )
 
-@Preview(name = "Connected Light", showBackground = true)
-@Preview(name = "Connected Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Normal Mode Light", showBackground = true)
+@Preview(name = "Normal Mode Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun ConnectedPreview() {
     ObsControlTheme(dynamicColor = false) {
@@ -701,6 +936,10 @@ private fun ConnectedPreview() {
                 errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = listOf("Cut", "Fade", "Stinger"),
+                currentTransition = "Fade",
             ),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
@@ -709,6 +948,41 @@ private fun ConnectedPreview() {
             onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
+        )
+    }
+}
+
+@Preview(name = "Studio Mode Light", showBackground = true)
+@Preview(name = "Studio Mode Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun StudioModePreview() {
+    ObsControlTheme(dynamicColor = false) {
+        ObsControlScreen(
+            state = ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "192.168.1.50:4455",
+                errorMessage = null,
+                scenes = previewScenes,
+                programScene = "Presentation Slides",
+                previewScene = "Main Camera",
+                studioModeEnabled = true,
+                transitions = listOf("Cut", "Fade", "Stinger"),
+                currentTransition = "Fade",
+            ),
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
+            onDisconnect = {},
+            onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
@@ -726,6 +1000,10 @@ private fun EmptyStatePreview() {
                 errorMessage = null,
                 scenes = emptyList(),
                 programScene = null,
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = emptyList(),
+                currentTransition = null,
             ),
             hosts = emptyList(),
             activeHostId = null,
@@ -734,6 +1012,9 @@ private fun EmptyStatePreview() {
             onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
@@ -751,6 +1032,10 @@ private fun ReconnectingPreview() {
                 errorMessage = null,
                 scenes = emptyList(),
                 programScene = null,
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = emptyList(),
+                currentTransition = null,
             ),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
@@ -759,6 +1044,9 @@ private fun ReconnectingPreview() {
             onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
@@ -776,6 +1064,10 @@ private fun AuthFailedPreview() {
                 errorMessage = "Authentication failed (4009). Verify your OBS WebSocket password.",
                 scenes = emptyList(),
                 programScene = null,
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = emptyList(),
+                currentTransition = null,
             ),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
@@ -784,6 +1076,9 @@ private fun AuthFailedPreview() {
             onDeleteHost = {},
             onDisconnect = {},
             onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
