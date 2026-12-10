@@ -55,11 +55,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import uniffi.obs_core.ObsAudioMeter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -94,6 +102,7 @@ enum class DeckTab(
 @Composable
 fun ObsControlScreen(
     state: ObsStateSnapshot,
+    audioMetersFlow: StateFlow<Map<String, ObsAudioMeter>>,
     hosts: List<Host>,
     activeHostId: String?,
     onSelectHost: (Host) -> Unit,
@@ -104,6 +113,10 @@ fun ObsControlScreen(
     onToggleStudioMode: (Boolean) -> Unit,
     onTriggerTake: () -> Unit,
     onSelectTransition: (String) -> Unit,
+    onSetInputMuted: (inputName: String, muted: Boolean) -> Unit,
+    onSetInputVolume: (inputName: String, faderPos: Float) -> Unit,
+    onFinishInputVolumeDrag: (inputName: String) -> Unit,
+    onSetAudioMetersEnabled: (Boolean) -> Unit,
     onParseObswsUri: (String) -> Result<ObsWsUri>,
     modifier: Modifier = Modifier,
 ) {
@@ -119,6 +132,29 @@ fun ObsControlScreen(
     }
     val editingHost = remember(hosts, editingHostId) {
         editingHostId?.let { id -> hosts.firstOrNull { it.id == id } }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isForeground = true
+                Lifecycle.Event.ON_STOP -> isForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(selectedTab, isForeground, state.status) {
+        val active = selectedTab == DeckTab.Mixer &&
+            isForeground &&
+            state.status == ConnectionStatus.CONNECTED
+        onSetAudioMetersEnabled(active)
     }
 
     Scaffold(
@@ -217,9 +253,13 @@ fun ObsControlScreen(
                     title = "Sources",
                     subtitle = "Scene Item toggles will appear here.",
                 )
-                DeckTab.Mixer -> PlaceholderPane(
-                    title = "Audio Mixer",
-                    subtitle = "Audio Input faders and peak meters will appear here.",
+                DeckTab.Mixer -> AudioMixerPane(
+                    state = state,
+                    audioMetersFlow = audioMetersFlow,
+                    onOpenConnect = { showHostsSheet = true },
+                    onSetInputMuted = onSetInputMuted,
+                    onSetInputVolume = onSetInputVolume,
+                    onFinishInputVolumeDrag = onFinishInputVolumeDrag,
                 )
             }
         }
@@ -691,14 +731,14 @@ private fun SceneTile(
 }
 
 @Composable
-private fun ConnectionEmptyState(
+internal fun ConnectionEmptyState(
     state: ObsStateSnapshot,
-    hasSavedHosts: Boolean,
     onOpenHosts: () -> Unit,
-    onScanQr: () -> Unit,
-    onAddHost: () -> Unit,
-    onUpdateActiveHost: () -> Unit,
-    onDisconnect: () -> Unit,
+    hasSavedHosts: Boolean = false,
+    onScanQr: () -> Unit = onOpenHosts,
+    onAddHost: () -> Unit = onOpenHosts,
+    onUpdateActiveHost: () -> Unit = onOpenHosts,
+    onDisconnect: () -> Unit = {},
 ) {
     val broadcast = LocalBroadcastColors.current
     Column(
@@ -884,7 +924,7 @@ private fun ConnectionEmptyState(
 }
 
 @Composable
-private fun PlaceholderPane(
+internal fun PlaceholderPane(
     title: String,
     subtitle: String,
 ) {
@@ -940,7 +980,9 @@ private fun ConnectedPreview() {
                 studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
             onSelectHost = {},
@@ -951,6 +993,10 @@ private fun ConnectedPreview() {
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
@@ -972,7 +1018,9 @@ private fun StudioModePreview() {
                 studioModeEnabled = true,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
             onSelectHost = {},
@@ -983,6 +1031,10 @@ private fun StudioModePreview() {
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
@@ -1004,7 +1056,9 @@ private fun EmptyStatePreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = emptyList(),
             activeHostId = null,
             onSelectHost = {},
@@ -1015,6 +1069,10 @@ private fun EmptyStatePreview() {
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
@@ -1036,7 +1094,9 @@ private fun ReconnectingPreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
             onSelectHost = {},
@@ -1047,6 +1107,10 @@ private fun ReconnectingPreview() {
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }
@@ -1068,7 +1132,9 @@ private fun AuthFailedPreview() {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
             onSelectHost = {},
@@ -1079,6 +1145,10 @@ private fun AuthFailedPreview() {
             onToggleStudioMode = {},
             onTriggerTake = {},
             onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
             onParseObswsUri = { Result.failure(IllegalStateException()) },
         )
     }

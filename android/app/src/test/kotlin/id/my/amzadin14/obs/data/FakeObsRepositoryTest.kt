@@ -3,8 +3,13 @@ package id.my.amzadin14.obs.data
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.obs_core.ConnectionStatus
+import uniffi.obs_core.ObsAudioInput
+import uniffi.obs_core.ObsAudioMeter
+import uniffi.obs_core.ObsMeterChannel
 import uniffi.obs_core.ObsScene
 import uniffi.obs_core.ObsStateSnapshot
 
@@ -25,6 +30,7 @@ class FakeObsRepositoryTest {
                 studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade"),
                 currentTransition = "Fade",
+                audioInputs = emptyList(),
             )
         )
 
@@ -50,6 +56,7 @@ class FakeObsRepositoryTest {
                 studioModeEnabled = false,
                 transitions = listOf("Cut", "Fade", "Stinger"),
                 currentTransition = "Fade",
+                audioInputs = emptyList(),
             )
         )
 
@@ -85,6 +92,7 @@ class FakeObsRepositoryTest {
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             )
         )
 
@@ -95,5 +103,53 @@ class FakeObsRepositoryTest {
 
         repo.disconnect()
         assertEquals(ConnectionStatus.DISCONNECTED, repo.state.first().status)
+    }
+
+    @Test
+    fun audioMixerMuteVolumeAndMeterToggleUpdateRepositoryState() = runTest {
+        val repo = FakeObsRepository(
+            initialSnapshot = ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "127.0.0.1:4455",
+                errorMessage = null,
+                scenes = emptyList(),
+                programScene = "Main",
+                previewScene = null,
+                studioModeEnabled = false,
+                transitions = emptyList(),
+                currentTransition = null,
+                audioInputs = listOf(
+                    ObsAudioInput(
+                        name = "Mic/Aux",
+                        volumeMul = 1.0f,
+                        volumeDb = 0.0f,
+                        muted = false,
+                        isGlobal = true,
+                        inProgramScene = false,
+                    )
+                ),
+            ),
+            initialMeters = mapOf(
+                "Mic/Aux" to ObsAudioMeter(
+                    name = "Mic/Aux",
+                    levels = listOf(ObsMeterChannel(0.25f, 0.5f, 0.6f)),
+                )
+            ),
+        )
+
+        repo.setInputMuted("Mic/Aux", true)
+        assertTrue(repo.state.first().audioInputs.first().muted)
+
+        repo.setInputVolume("Mic/Aux", 0.5f)
+        val updated = repo.state.first().audioInputs.first()
+        assertEquals(0.125f, updated.volumeMul, 1e-5f)
+
+        repo.setAudioMetersEnabled(true)
+        assertTrue(repo.audioMetersEnabled)
+        assertEquals(1, repo.audioMeters.first().size)
+
+        repo.setAudioMetersEnabled(false)
+        assertFalse(repo.audioMetersEnabled)
+        assertTrue(repo.audioMeters.first().isEmpty())
     }
 }

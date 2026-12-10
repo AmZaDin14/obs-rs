@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
                 ObsControlScreen(
                     state = state,
+                    audioMetersFlow = repository.audioMeters,
                     hosts = hosts,
                     activeHostId = activeHostId,
                     onSelectHost = { host ->
@@ -74,6 +75,10 @@ class MainActivity : ComponentActivity() {
                     onToggleStudioMode = repository::setStudioModeEnabled,
                     onTriggerTake = repository::triggerTake,
                     onSelectTransition = repository::setTransition,
+                    onSetInputMuted = repository::setInputMuted,
+                    onSetInputVolume = repository::setInputVolume,
+                    onFinishInputVolumeDrag = repository::finishInputVolumeDrag,
+                    onSetAudioMetersEnabled = repository::setAudioMetersEnabled,
                     onParseObswsUri = repository::parseObswsUri,
                 )
             }

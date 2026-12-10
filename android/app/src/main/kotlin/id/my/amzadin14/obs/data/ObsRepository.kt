@@ -4,7 +4,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.math.cbrt
+import kotlin.math.log10
+import kotlin.math.pow
 import uniffi.obs_core.ConnectionStatus
+import uniffi.obs_core.ObsAudioMeter
 import uniffi.obs_core.ObsController
 import uniffi.obs_core.ObsEventListener
 import uniffi.obs_core.ObsStateSnapshot
@@ -13,6 +17,7 @@ import uniffi.obs_core.parseObswsUri as rustParseObswsUri
 
 interface ObsRepository {
     val state: StateFlow<ObsStateSnapshot>
+    val audioMeters: StateFlow<Map<String, ObsAudioMeter>>
     fun connect(host: String, port: Int, password: String?)
     fun disconnect()
     fun setProgramScene(sceneName: String)
@@ -20,6 +25,10 @@ interface ObsRepository {
     fun setStudioModeEnabled(enabled: Boolean)
     fun triggerTake()
     fun setTransition(transitionName: String)
+    fun setInputMuted(inputName: String, muted: Boolean)
+    fun setInputVolume(inputName: String, faderPos: Float)
+    fun finishInputVolumeDrag(inputName: String)
+    fun setAudioMetersEnabled(enabled: Boolean)
     fun parseObswsUri(raw: String): Result<ObsWsUri>
 }
 
@@ -35,13 +44,21 @@ class RustObsRepository : ObsRepository {
             studioModeEnabled = false,
             transitions = emptyList(),
             currentTransition = null,
+            audioInputs = emptyList(),
         )
     )
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
 
+    private val _audioMeters = MutableStateFlow<Map<String, ObsAudioMeter>>(emptyMap())
+    override val audioMeters: StateFlow<Map<String, ObsAudioMeter>> = _audioMeters.asStateFlow()
+
     private val controller = ObsController(object : ObsEventListener {
         override fun onStateSnapshot(snapshot: ObsStateSnapshot) {
             _state.value = snapshot
+        }
+
+        override fun onAudioMeters(meters: List<ObsAudioMeter>) {
+            _audioMeters.value = meters.associateBy { it.name }
         }
     })
 
@@ -73,17 +90,42 @@ class RustObsRepository : ObsRepository {
         controller.setTransition(transitionName)
     }
 
+    override fun setInputMuted(inputName: String, muted: Boolean) {
+        controller.setInputMuted(inputName, muted)
+    }
+
+    override fun setInputVolume(inputName: String, faderPos: Float) {
+        controller.setInputVolume(inputName, faderPos)
+    }
+
+    override fun finishInputVolumeDrag(inputName: String) {
+        controller.finishInputVolumeDrag(inputName)
+    }
+
+    override fun setAudioMetersEnabled(enabled: Boolean) {
+        controller.setAudioMetersEnabled(enabled)
+        if (!enabled) {
+            _audioMeters.value = emptyMap()
+        }
+    }
+
     override fun parseObswsUri(raw: String): Result<ObsWsUri> =
         runCatching { rustParseObswsUri(raw) }
 }
 
 class FakeObsRepository(
     initialSnapshot: ObsStateSnapshot,
+    initialMeters: Map<String, ObsAudioMeter> = emptyMap(),
 ) : ObsRepository {
     private val _state = MutableStateFlow(initialSnapshot)
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
 
+    private val _audioMeters = MutableStateFlow(initialMeters)
+    override val audioMeters: StateFlow<Map<String, ObsAudioMeter>> = _audioMeters.asStateFlow()
+
     var lastConnectArgs: Triple<String, Int, String?>? = null
+        private set
+    var audioMetersEnabled: Boolean = false
         private set
 
     override fun connect(host: String, port: Int, password: String?) {
@@ -108,8 +150,10 @@ class FakeObsRepository(
                 studioModeEnabled = false,
                 transitions = emptyList(),
                 currentTransition = null,
+                audioInputs = emptyList(),
             )
         }
+        _audioMeters.value = emptyMap()
     }
 
     override fun setProgramScene(sceneName: String) {
@@ -137,6 +181,40 @@ class FakeObsRepository(
 
     override fun setTransition(transitionName: String) {
         _state.update { it.copy(currentTransition = transitionName) }
+    }
+
+    override fun setInputMuted(inputName: String, muted: Boolean) {
+        _state.update { snap ->
+            snap.copy(
+                audioInputs = snap.audioInputs.map { inp ->
+                    if (inp.name == inputName) inp.copy(muted = muted) else inp
+                }
+            )
+        }
+    }
+
+    override fun setInputVolume(inputName: String, faderPos: Float) {
+        val clamped = faderPos.coerceIn(0f, 1f)
+        val mul = clamped.pow(3)
+        val db = if (mul <= 0f) Float.NEGATIVE_INFINITY else 20f * log10(mul)
+        _state.update { snap ->
+            snap.copy(
+                audioInputs = snap.audioInputs.map { inp ->
+                    if (inp.name == inputName) inp.copy(volumeMul = mul, volumeDb = db) else inp
+                }
+            )
+        }
+    }
+
+    override fun finishInputVolumeDrag(inputName: String) {
+        // No-op in fake
+    }
+
+    override fun setAudioMetersEnabled(enabled: Boolean) {
+        audioMetersEnabled = enabled
+        if (!enabled) {
+            _audioMeters.value = emptyMap()
+        }
     }
 
     override fun parseObswsUri(raw: String): Result<ObsWsUri> {

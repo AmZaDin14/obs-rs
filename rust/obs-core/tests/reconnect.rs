@@ -71,6 +71,8 @@ impl ObsEventListener for ListenerBridge {
         self.0.snapshots.lock().unwrap().push(snapshot);
         self.0.notify.notify_waiters();
     }
+
+    fn on_audio_meters(&self, _meters: Vec<obs_core::ObsAudioMeter>) {}
 }
 
 struct MockState {
