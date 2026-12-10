@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import id.my.amzadin14.obs.data.ObsAudioMath
 import id.my.amzadin14.obs.ui.theme.LocalBroadcastColors
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,8 +63,6 @@ import uniffi.obs_core.ObsAudioInput
 import uniffi.obs_core.ObsAudioMeter
 import uniffi.obs_core.ObsMeterChannel
 import uniffi.obs_core.ObsStateSnapshot
-import kotlin.math.cbrt
-import kotlin.math.log10
 
 @Composable
 fun AudioMixerPane(
@@ -74,6 +73,11 @@ fun AudioMixerPane(
     onSetInputVolume: (inputName: String, faderPos: Float) -> Unit,
     onFinishInputVolumeDrag: (inputName: String) -> Unit,
     modifier: Modifier = Modifier,
+    hasSavedHosts: Boolean = false,
+    onScanQr: () -> Unit = onOpenConnect,
+    onAddHost: () -> Unit = onOpenConnect,
+    onUpdateActiveHost: () -> Unit = onOpenConnect,
+    onDisconnect: () -> Unit = {},
     initialShowAll: Boolean = false,
     initialMixerLocked: Boolean = false,
 ) {
@@ -81,6 +85,11 @@ fun AudioMixerPane(
         ConnectionEmptyState(
             state = state,
             onOpenHosts = onOpenConnect,
+            hasSavedHosts = hasSavedHosts,
+            onScanQr = onScanQr,
+            onAddHost = onAddHost,
+            onUpdateActiveHost = onUpdateActiveHost,
+            onDisconnect = onDisconnect,
         )
         return
     }
@@ -214,7 +223,7 @@ private fun AudioInputCard(
     onVolumeChangeFinished: () -> Unit,
 ) {
     val broadcast = LocalBroadcastColors.current
-    val faderPos = mulToCubicPos(input.volumeMul)
+    val faderPos = ObsAudioMath.mulToFaderPos(input.volumeMul)
 
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -263,7 +272,7 @@ private fun AudioInputCard(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = formatDbLabel(input.volumeDb),
+                    text = ObsAudioMath.formatDb(input.volumeDb),
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFeatureSettings = "tnum",
                     ),
@@ -366,8 +375,8 @@ private fun AudioPeakMeter(
                 cornerRadius = radius,
             )
 
-            val magFrac = mulToMeterFraction(ch.magnitude)
-            val peakFrac = mulToMeterFraction(ch.peak)
+            val magFrac = ObsAudioMath.mulToMeterFraction(ch.magnitude)
+            val peakFrac = ObsAudioMath.mulToMeterFraction(ch.peak)
 
             if (magFrac > 0f) {
                 val greenEnd = 0.667f // -20 dB on [-60, 0] dB scale
@@ -419,20 +428,6 @@ private fun AudioPeakMeter(
         }
     }
 }
-
-private fun mulToCubicPos(mul: Float): Float {
-    if (mul.isNaN() || mul <= 0f) return 0f
-    return cbrt(mul.coerceIn(0f, 1f))
-}
-
-private fun mulToMeterFraction(mul: Float): Float {
-    if (mul.isNaN() || mul <= 0f) return 0f
-    val db = 20f * log10(mul)
-    return ((db + 60f) / 60f).coerceIn(0f, 1f)
-}
-
-private fun formatDbLabel(db: Float): String =
-    if (!db.isFinite() || db <= -96f) "-∞" else String.format(java.util.Locale.US, "%.1f dB", db)
 
 private val previewAudioInputs = listOf(
     ObsAudioInput(
