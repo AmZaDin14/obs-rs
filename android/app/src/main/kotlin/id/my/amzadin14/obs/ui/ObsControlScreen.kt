@@ -126,6 +126,7 @@ data class ObsDeckActions(
     val onSetAudioMetersEnabled: (Boolean) -> Unit = {},
     val onParseObswsUri: (String) -> Result<ObsWsUri> = { Result.failure(IllegalStateException()) },
     val onSetPreviewPolling: (enabled: Boolean, intervalMs: Int, width: Int, height: Int) -> Unit = { _, _, _, _ -> },
+    val onSetSceneThumbnailsEnabled: (Boolean) -> Unit = {},
     val onToggleKeepAwake: () -> Unit = {},
     val onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit = {},
     val onSelectSceneCollection: (String) -> Unit = {},
@@ -142,6 +143,7 @@ fun ObsControlScreen(
     initialTab: DeckTab = DeckTab.Scenes,
     modifier: Modifier = Modifier,
     previewFrames: PreviewFrames = PreviewFrames(),
+    sceneThumbnails: Map<String, ByteArray> = emptyMap(),
     initialPreviewExpanded: Boolean = true,
     settings: AppSettings = AppSettings(),
     keepAwakeActive: Boolean = false,
@@ -189,10 +191,9 @@ fun ObsControlScreen(
     }
 
     LaunchedEffect(selectedTab, isForeground, state.status) {
-        val active = selectedTab == DeckTab.Mixer &&
-            isForeground &&
-            state.status == ConnectionStatus.CONNECTED
-        actions.onSetAudioMetersEnabled(active)
+        val connected = state.status == ConnectionStatus.CONNECTED
+        actions.onSetAudioMetersEnabled(selectedTab == DeckTab.Mixer && isForeground && connected)
+        actions.onSetSceneThumbnailsEnabled(selectedTab == DeckTab.Scenes && isForeground && connected)
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -382,6 +383,8 @@ fun ObsControlScreen(
                             DeckTabContent(
                                 selectedTab = selectedTab,
                                 state = state,
+                                previewFrames = previewFrames,
+                                sceneThumbnails = sceneThumbnails,
                                 audioMetersFlow = audioMetersFlow,
                                 hasSavedHosts = hosts.isNotEmpty(),
                                 onOpenHosts = { showHostsSheet = true },
@@ -429,6 +432,8 @@ fun ObsControlScreen(
                         DeckTabContent(
                             selectedTab = selectedTab,
                             state = state,
+                            previewFrames = previewFrames,
+                            sceneThumbnails = sceneThumbnails,
                             audioMetersFlow = audioMetersFlow,
                             hasSavedHosts = hosts.isNotEmpty(),
                             onOpenHosts = { showHostsSheet = true },
@@ -536,6 +541,8 @@ fun ObsControlScreen(
 private fun DeckTabContent(
     selectedTab: DeckTab,
     state: ObsStateSnapshot,
+    previewFrames: PreviewFrames,
+    sceneThumbnails: Map<String, ByteArray>,
     audioMetersFlow: StateFlow<Map<String, ObsAudioMeter>>,
     hasSavedHosts: Boolean,
     onOpenHosts: () -> Unit,
@@ -547,6 +554,8 @@ private fun DeckTabContent(
     when (selectedTab) {
         DeckTab.Scenes -> ScenesPane(
             state = state,
+            previewFrames = previewFrames,
+            sceneThumbnails = sceneThumbnails,
             hasSavedHosts = hasSavedHosts,
             onOpenHosts = onOpenHosts,
             onScanQr = onScanQr,

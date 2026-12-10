@@ -1,7 +1,7 @@
 mod uri;
 pub use uri::{parse_obsws_uri, parse_obsws_uri_str, ObsUriError, ObsWsUri};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -144,6 +144,7 @@ pub trait ObsEventListener: Send + Sync {
     fn on_state_snapshot(&self, snapshot: ObsStateSnapshot);
     fn on_preview_frame(&self, frame: ObsPreviewFrame);
     fn on_audio_meters(&self, meters: Vec<ObsAudioMeter>);
+    fn on_scene_thumbnail(&self, scene_name: String, jpeg_bytes: Vec<u8>);
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,9 +178,14 @@ struct VolumeDragState {
     flush_scheduled: bool,
 }
 
+const SCENE_THUMBNAIL_WIDTH: u32 = 320;
+const SCENE_THUMBNAIL_HEIGHT: u32 = 180;
+const SCENE_THUMBNAIL_INTERVAL: Duration = Duration::from_millis(2500);
+
 struct ActiveSession {
     client: Arc<obws::Client>,
     preview_task: JoinHandle<()>,
+    thumbnail_task: JoinHandle<()>,
 }
 
 #[derive(uniffi::Object)]
@@ -193,6 +199,9 @@ pub struct ObsController {
     preview_notify: Arc<Notify>,
     volume_drags: Arc<Mutex<HashMap<String, VolumeDragState>>>,
     meters_enabled: Arc<AtomicBool>,
+    scene_thumbnails_enabled: Arc<AtomicBool>,
+    thumbnail_queue: Arc<Mutex<VecDeque<String>>>,
+    thumbnail_notify: Arc<Notify>,
 }
 
 impl Drop for ObsController {
@@ -226,6 +235,9 @@ impl ObsController {
             preview_notify: Arc::new(Notify::new()),
             volume_drags: Arc::new(Mutex::new(HashMap::new())),
             meters_enabled: Arc::new(AtomicBool::new(false)),
+            scene_thumbnails_enabled: Arc::new(AtomicBool::new(false)),
+            thumbnail_queue: Arc::new(Mutex::new(VecDeque::new())),
+            thumbnail_notify: Arc::new(Notify::new()),
         })
     }
 
@@ -259,6 +271,9 @@ impl ObsController {
         let preview_notify = self.preview_notify.clone();
         let volume_drags = self.volume_drags.clone();
         let meters_enabled = self.meters_enabled.clone();
+        let scene_thumbnails_enabled = self.scene_thumbnails_enabled.clone();
+        let thumbnail_queue = self.thumbnail_queue.clone();
+        let thumbnail_notify = self.thumbnail_notify.clone();
 
         let handle = self.runtime.as_ref().unwrap().spawn(async move {
             const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
@@ -314,6 +329,9 @@ impl ObsController {
                     let _ = client.reidentify(desired_subscriptions(true)).await;
                 }
 
+                let initial_scenes: Vec<String> =
+                    loaded.scenes.iter().map(|s| s.name.clone()).collect();
+
                 let preview_task = spawn_preview_task(
                     client.clone(),
                     listener.clone(),
@@ -321,10 +339,20 @@ impl ObsController {
                     preview_config.clone(),
                     preview_notify.clone(),
                 );
+                let thumbnail_task = spawn_thumbnail_task(
+                    client.clone(),
+                    listener.clone(),
+                    snapshot.clone(),
+                    preview_config.clone(),
+                    scene_thumbnails_enabled.clone(),
+                    thumbnail_queue.clone(),
+                    thumbnail_notify.clone(),
+                );
 
                 *session_slot.lock().unwrap() = Some(ActiveSession {
                     client: client.clone(),
                     preview_task,
+                    thumbnail_task,
                 });
 
                 emit_snapshot(&listener, &snapshot, |s| {
@@ -332,6 +360,7 @@ impl ObsController {
                     s.error_message = None;
                     apply_connected_state(s, loaded);
                 });
+                enqueue_scene_thumbnails(&thumbnail_queue, &thumbnail_notify, initial_scenes);
 
                 backoff = INITIAL_BACKOFF;
                 is_reconnect = true;
@@ -417,6 +446,13 @@ impl ObsController {
                             }
                             Event::SceneListChanged { scenes } => {
                                 let mut guard = snapshot_ev.lock().unwrap();
+                                let existing: HashSet<String> =
+                                    guard.scenes.iter().map(|s| s.name.clone()).collect();
+                                let added: Vec<String> = scenes
+                                    .iter()
+                                    .filter(|s| !existing.contains(&s.name))
+                                    .map(|s| s.name.clone())
+                                    .collect();
                                 guard.scenes = scenes
                                     .into_iter()
                                     .map(|s| ObsScene {
@@ -424,6 +460,13 @@ impl ObsController {
                                         index: s.index as u32,
                                     })
                                     .collect();
+                                if !added.is_empty() {
+                                    enqueue_scene_thumbnails(
+                                        &thumbnail_queue,
+                                        &thumbnail_notify,
+                                        added,
+                                    );
+                                }
                                 (Some(guard.clone()), None)
                             }
                             Event::SceneItemEnableStateChanged {
@@ -433,6 +476,15 @@ impl ObsController {
                             } => {
                                 let updated_active = {
                                     let mut guard = snapshot_ev.lock().unwrap();
+                                    if let Some(thumb_scene) =
+                                        resolve_thumbnail_refresh_scene(&guard, &scene.name)
+                                    {
+                                        enqueue_scene_thumbnails(
+                                            &thumbnail_queue,
+                                            &thumbnail_notify,
+                                            [thumb_scene],
+                                        );
+                                    }
                                     if apply_item_enabled(
                                         &mut guard,
                                         &scene.name,
@@ -458,6 +510,15 @@ impl ObsController {
                             Event::SceneItemListReindexed { scene, items } => {
                                 let updated_active = {
                                     let mut guard = snapshot_ev.lock().unwrap();
+                                    if let Some(thumb_scene) =
+                                        resolve_thumbnail_refresh_scene(&guard, &scene.name)
+                                    {
+                                        enqueue_scene_thumbnails(
+                                            &thumbnail_queue,
+                                            &thumbnail_notify,
+                                            [thumb_scene],
+                                        );
+                                    }
                                     if apply_items_reindexed(&mut guard, &scene.name, &items) {
                                         sync_slideshows_from_active_edit(&mut guard);
                                         Some(guard.clone())
@@ -492,6 +553,15 @@ impl ObsController {
                                     _ => None,
                                 };
                                 let mut guard = snapshot_ev.lock().unwrap();
+                                if let Some(thumb_scene) =
+                                    resolve_thumbnail_refresh_scene(&guard, &scene.name)
+                                {
+                                    enqueue_scene_thumbnails(
+                                        &thumbnail_queue,
+                                        &thumbnail_notify,
+                                        [thumb_scene],
+                                    );
+                                }
                                 let mut changed = false;
                                 if let Some(sources) = active_sources {
                                     for input in &mut guard.audio_inputs {
@@ -530,6 +600,15 @@ impl ObsController {
                                     _ => None,
                                 };
                                 let mut guard = snapshot_ev.lock().unwrap();
+                                if let Some(thumb_scene) =
+                                    resolve_thumbnail_refresh_scene(&guard, &scene.name)
+                                {
+                                    enqueue_scene_thumbnails(
+                                        &thumbnail_queue,
+                                        &thumbnail_notify,
+                                        [thumb_scene],
+                                    );
+                                }
                                 let mut changed = false;
                                 if let Some(sources) = active_sources {
                                     for input in &mut guard.audio_inputs {
@@ -593,8 +672,16 @@ impl ObsController {
                             Event::CurrentSceneCollectionChanged { .. } => {
                                 match fetch_connected_state(&client_ev).await {
                                     Ok(loaded) => {
+                                        let scenes: Vec<String> =
+                                            loaded.scenes.iter().map(|s| s.name.clone()).collect();
                                         let mut guard = snapshot_ev.lock().unwrap();
                                         apply_connected_state(&mut guard, loaded);
+                                        thumbnail_queue.lock().unwrap().clear();
+                                        enqueue_scene_thumbnails(
+                                            &thumbnail_queue,
+                                            &thumbnail_notify,
+                                            scenes,
+                                        );
                                         (Some(guard.clone()), None)
                                     }
                                     Err(_) => (None, None),
@@ -623,7 +710,9 @@ impl ObsController {
 
                 if let Some(session) = session_slot.lock().unwrap().take() {
                     session.preview_task.abort();
+                    session.thumbnail_task.abort();
                 }
+                thumbnail_queue.lock().unwrap().clear();
                 emit_snapshot(&listener, &snapshot, |s| {
                     if s.status == ConnectionStatus::Connected {
                         s.status = ConnectionStatus::Reconnecting;
@@ -712,6 +801,12 @@ impl ObsController {
             cfg.height = height.max(36);
         }
         self.preview_notify.notify_waiters();
+    }
+
+    pub fn set_scene_thumbnails_enabled(&self, enabled: bool) {
+        self.scene_thumbnails_enabled
+            .store(enabled, Ordering::Relaxed);
+        self.thumbnail_notify.notify_waiters();
     }
 
     pub fn set_scene_item_enabled(&self, scene_name: String, item_id: i64, enabled: bool) {
@@ -892,7 +987,9 @@ impl ObsController {
         }
         if let Some(session) = self.session.lock().unwrap().take() {
             session.preview_task.abort();
+            session.thumbnail_task.abort();
         }
+        self.thumbnail_queue.lock().unwrap().clear();
         self.volume_drags.lock().unwrap().clear();
     }
 
@@ -1381,6 +1478,23 @@ fn decode_screenshot_base64(image_data: &str) -> Option<Vec<u8>> {
     BASE64.decode(b64.trim()).ok().filter(|b| !b.is_empty())
 }
 
+async fn fetch_screenshot_jpeg(
+    client: &obws::Client,
+    scene_name: &str,
+    width: u32,
+    height: u32,
+) -> Option<Vec<u8>> {
+    let req = TakeScreenshot {
+        source: SourceId::Name(scene_name),
+        format: "jpeg",
+        width: Some(width),
+        height: Some(height),
+        compression_quality: Some(75),
+    };
+    let encoded = client.sources().take_screenshot(req).await.ok()?;
+    decode_screenshot_base64(&encoded)
+}
+
 async fn fetch_and_emit_frame(
     client: &obws::Client,
     listener: &dyn ObsEventListener,
@@ -1390,25 +1504,135 @@ async fn fetch_and_emit_frame(
     width: u32,
     height: u32,
 ) {
-    let req = TakeScreenshot {
-        source: SourceId::Name(scene_name),
-        format: "jpeg",
-        width: Some(width),
-        height: Some(height),
-        compression_quality: Some(75),
-    };
-    if let Ok(encoded) = client.sources().take_screenshot(req).await {
+    if let Some(jpeg_bytes) = fetch_screenshot_jpeg(client, scene_name, width, height).await {
         if !preview_config.lock().unwrap().enabled {
             return;
         }
-        if let Some(jpeg_bytes) = decode_screenshot_base64(&encoded) {
-            listener.on_preview_frame(ObsPreviewFrame {
-                target,
-                scene_name: scene_name.to_string(),
-                jpeg_bytes,
-            });
+        listener.on_preview_frame(ObsPreviewFrame {
+            target,
+            scene_name: scene_name.to_string(),
+            jpeg_bytes,
+        });
+    }
+}
+
+fn resolve_thumbnail_refresh_scene(guard: &ObsStateSnapshot, target_name: &str) -> Option<String> {
+    if guard.scenes.iter().any(|s| s.name == target_name) {
+        Some(target_name.to_string())
+    } else if is_relevant_scene_or_group(guard, target_name) {
+        guard.active_edit_scene.clone()
+    } else {
+        None
+    }
+}
+
+fn enqueue_scene_thumbnails(
+    queue: &Mutex<VecDeque<String>>,
+    notify: &Notify,
+    scenes: impl IntoIterator<Item = String>,
+) {
+    {
+        let mut guard = queue.lock().unwrap();
+        for scene in scenes {
+            if !guard.iter().any(|existing| existing == &scene) {
+                guard.push_back(scene);
+            }
         }
     }
+    notify.notify_waiters();
+}
+
+fn next_round_robin_scene(
+    snapshot: &ObsStateSnapshot,
+    preview_polling_enabled: bool,
+    cursor: &mut usize,
+) -> Option<String> {
+    if snapshot.status != ConnectionStatus::Connected || snapshot.scenes.is_empty() {
+        return None;
+    }
+    let len = snapshot.scenes.len();
+    for offset in 0..len {
+        let idx = (*cursor + offset) % len;
+        let name = &snapshot.scenes[idx].name;
+        let covered_by_live_preview = preview_polling_enabled
+            && (snapshot.program_scene.as_deref() == Some(name.as_str())
+                || (snapshot.studio_mode_enabled
+                    && snapshot.preview_scene.as_deref() == Some(name.as_str())));
+        if !covered_by_live_preview {
+            *cursor = (idx + 1) % len;
+            return Some(name.clone());
+        }
+    }
+    None
+}
+
+fn spawn_thumbnail_task(
+    client: Arc<obws::Client>,
+    listener: Arc<dyn ObsEventListener>,
+    snapshot: Arc<Mutex<ObsStateSnapshot>>,
+    preview_config: Arc<Mutex<PreviewConfig>>,
+    enabled: Arc<AtomicBool>,
+    queue: Arc<Mutex<VecDeque<String>>>,
+    notify: Arc<Notify>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut cursor = 0usize;
+        loop {
+            let next_queued = queue.lock().unwrap().pop_front();
+            if let Some(scene_name) = next_queued {
+                if snapshot.lock().unwrap().status != ConnectionStatus::Connected {
+                    break;
+                }
+                if let Some(jpeg_bytes) = fetch_screenshot_jpeg(
+                    &client,
+                    &scene_name,
+                    SCENE_THUMBNAIL_WIDTH,
+                    SCENE_THUMBNAIL_HEIGHT,
+                )
+                .await
+                {
+                    if snapshot.lock().unwrap().status == ConnectionStatus::Connected {
+                        listener.on_scene_thumbnail(scene_name, jpeg_bytes);
+                    }
+                }
+                continue;
+            }
+
+            if !enabled.load(Ordering::Relaxed) {
+                notify.notified().await;
+                continue;
+            }
+
+            tokio::select! {
+                _ = notify.notified() => continue,
+                _ = tokio::time::sleep(SCENE_THUMBNAIL_INTERVAL) => {}
+            }
+
+            if !enabled.load(Ordering::Relaxed) || !queue.lock().unwrap().is_empty() {
+                continue;
+            }
+
+            let preview_polling_enabled = preview_config.lock().unwrap().enabled;
+            let next_scene = {
+                let guard = snapshot.lock().unwrap();
+                next_round_robin_scene(&guard, preview_polling_enabled, &mut cursor)
+            };
+            if let Some(scene_name) = next_scene {
+                if let Some(jpeg_bytes) = fetch_screenshot_jpeg(
+                    &client,
+                    &scene_name,
+                    SCENE_THUMBNAIL_WIDTH,
+                    SCENE_THUMBNAIL_HEIGHT,
+                )
+                .await
+                {
+                    if snapshot.lock().unwrap().status == ConnectionStatus::Connected {
+                        listener.on_scene_thumbnail(scene_name, jpeg_bytes);
+                    }
+                }
+            }
+        }
+    })
 }
 
 fn spawn_preview_task(

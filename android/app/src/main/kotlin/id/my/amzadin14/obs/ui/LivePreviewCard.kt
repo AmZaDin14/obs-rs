@@ -249,7 +249,7 @@ private fun PreviewFeedTile(
     }
 }
 
-private fun decodeJpegBitmap(bytes: ByteArray): ImageBitmap? =
+internal fun decodeJpegBitmap(bytes: ByteArray): ImageBitmap? =
     runCatching {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
     }.getOrNull()

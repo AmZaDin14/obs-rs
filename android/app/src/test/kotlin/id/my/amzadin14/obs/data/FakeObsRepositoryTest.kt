@@ -238,4 +238,45 @@ class FakeObsRepositoryTest {
             repo.recordedMediaActions,
         )
     }
+
+    @Test
+    fun sceneThumbnailsLifecycleTracksUpdatesPruningCollectionSwitchAndDisconnect() = runTest {
+        val repo = FakeObsRepository(
+            initialSnapshot = emptyObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "127.0.0.1:4455",
+                scenes = listOf(ObsScene("Slides", 0u), ObsScene("Camera", 1u)),
+                programScene = "Slides",
+                currentSceneCollection = "Main",
+            )
+        )
+
+        repo.setSceneThumbnailsEnabled(true)
+        assertTrue(repo.sceneThumbnailsEnabled)
+
+        val slidesBytes = byteArrayOf(1, 2, 3)
+        val cameraBytes = byteArrayOf(4, 5, 6)
+        repo.emitSceneThumbnail("Slides", slidesBytes)
+        repo.emitSceneThumbnail("Camera", cameraBytes)
+        assertEquals(setOf("Slides", "Camera"), repo.sceneThumbnails.first().keys)
+
+        // Removing a scene from the snapshot prunes its cached thumbnail
+        repo.simulateSnapshot(
+            repo.state.first().copy(scenes = listOf(ObsScene("Slides", 0u)))
+        )
+        assertEquals(setOf("Slides"), repo.sceneThumbnails.first().keys)
+
+        // Switching scene collection clears cached thumbnails
+        repo.setSceneCollection("Backup")
+        assertTrue(repo.sceneThumbnails.first().isEmpty())
+
+        // Disconnect clears cached thumbnails
+        repo.emitSceneThumbnail("Slides", slidesBytes)
+        assertEquals(1, repo.sceneThumbnails.first().size)
+        repo.disconnect()
+        assertTrue(repo.sceneThumbnails.first().isEmpty())
+
+        repo.setSceneThumbnailsEnabled(false)
+        assertFalse(repo.sceneThumbnailsEnabled)
+    }
 }
