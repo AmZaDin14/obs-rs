@@ -41,11 +41,7 @@ class MainActivity : ComponentActivity() {
                 ThemeOverride.LIGHT -> false
             }
             val isConnected = state.status == ConnectionStatus.CONNECTED
-            var manualKeepAwakeOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
-            LaunchedEffect(isConnected) {
-                manualKeepAwakeOverride = null
-            }
-            val keepAwakeActive = manualKeepAwakeOverride ?: (isConnected && settings.autoKeepAwake)
+            val keepAwakeActive = isConnected && settings.autoKeepAwake
 
             DisposableEffect(keepAwakeActive) {
                 if (keepAwakeActive) {
@@ -80,9 +76,7 @@ class MainActivity : ComponentActivity() {
                     hosts = hosts,
                     activeHostId = activeHostId,
                     settings = settings,
-                    keepAwakeActive = keepAwakeActive,
                     actions = ObsDeckActions(
-                        onToggleKeepAwake = { manualKeepAwakeOverride = !keepAwakeActive },
                         onUpdateSettings = settingsStore::update,
                         onSelectSceneCollection = repository::setSceneCollection,
                         onSelectHost = { host ->

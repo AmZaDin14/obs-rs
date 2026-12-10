@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -44,13 +45,35 @@ import id.my.amzadin14.obs.data.PreviewResolution
 import id.my.amzadin14.obs.data.ThemeOverride
 import id.my.amzadin14.obs.ui.theme.ObsControlTheme
 
+@Immutable
+data class StudioModeSettingState(
+    val checked: Boolean,
+    val enabled: Boolean,
+    val helperText: String,
+)
+
+fun resolveStudioModeSettingState(
+    isConnected: Boolean,
+    studioModeEnabled: Boolean,
+): StudioModeSettingState = StudioModeSettingState(
+    checked = isConnected && studioModeEnabled,
+    enabled = isConnected,
+    helperText = if (isConnected) {
+        "Stage Preview Scene before TAKE"
+    } else {
+        "Connect to OBS Studio to toggle Studio Mode."
+    },
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsSheet(
     isConnected: Boolean,
+    studioModeEnabled: Boolean,
     sceneCollections: List<String>,
     currentSceneCollection: String?,
     settings: AppSettings,
+    onToggleStudioMode: (Boolean) -> Unit,
     onSelectSceneCollection: (String) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onDismiss: () -> Unit,
@@ -58,9 +81,11 @@ fun SettingsSheet(
     ModalBottomSheet(onDismissRequest = onDismiss) {
         SettingsSheetContent(
             isConnected = isConnected,
+            studioModeEnabled = studioModeEnabled,
             sceneCollections = sceneCollections,
             currentSceneCollection = currentSceneCollection,
             settings = settings,
+            onToggleStudioMode = onToggleStudioMode,
             onSelectSceneCollection = onSelectSceneCollection,
             onUpdateSettings = onUpdateSettings,
         )
@@ -71,9 +96,11 @@ fun SettingsSheet(
 @Composable
 fun SettingsSheetContent(
     isConnected: Boolean,
+    studioModeEnabled: Boolean,
     sceneCollections: List<String>,
     currentSceneCollection: String?,
     settings: AppSettings,
+    onToggleStudioMode: (Boolean) -> Unit,
     onSelectSceneCollection: (String) -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     modifier: Modifier = Modifier,
@@ -133,6 +160,59 @@ fun SettingsSheetContent(
                     )
                 }
             }
+        }
+
+        HorizontalDivider()
+
+        val studioModeState = resolveStudioModeSettingState(
+            isConnected = isConnected,
+            studioModeEnabled = studioModeEnabled,
+        )
+        SectionLabel("Studio Mode")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clickable(enabled = studioModeState.enabled) {
+                    onToggleStudioMode(!studioModeState.checked)
+                }
+                .padding(vertical = 4.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Switch
+                    toggleableState = if (studioModeState.checked) {
+                        ToggleableState.On
+                    } else {
+                        ToggleableState.Off
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+            ) {
+                Text(
+                    text = "Studio Mode",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (studioModeState.enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    },
+                )
+                Text(
+                    text = studioModeState.helperText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = studioModeState.checked,
+                onCheckedChange = null,
+                enabled = studioModeState.enabled,
+            )
         }
 
         HorizontalDivider()
@@ -270,9 +350,31 @@ private fun SettingsSheetPreview() {
         Surface {
             SettingsSheetContent(
                 isConnected = true,
+                studioModeEnabled = true,
                 sceneCollections = listOf("Main Event", "Backup Deck", "Rehearsal"),
                 currentSceneCollection = "Main Event",
                 settings = AppSettings(),
+                onToggleStudioMode = {},
+                onSelectSceneCollection = {},
+                onUpdateSettings = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "Settings Sheet Disconnected Light", showBackground = true)
+@Preview(name = "Settings Sheet Disconnected Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsSheetDisconnectedPreview() {
+    ObsControlTheme(dynamicColor = false) {
+        Surface {
+            SettingsSheetContent(
+                isConnected = false,
+                studioModeEnabled = false,
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
+                settings = AppSettings(),
+                onToggleStudioMode = {},
                 onSelectSceneCollection = {},
                 onUpdateSettings = {},
             )

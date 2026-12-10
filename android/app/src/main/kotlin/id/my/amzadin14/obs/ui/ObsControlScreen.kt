@@ -17,21 +17,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,8 +37,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,13 +44,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -67,13 +67,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -127,10 +122,58 @@ data class ObsDeckActions(
     val onParseObswsUri: (String) -> Result<ObsWsUri> = { Result.failure(IllegalStateException()) },
     val onSetPreviewPolling: (enabled: Boolean, intervalMs: Int, width: Int, height: Int) -> Unit = { _, _, _, _ -> },
     val onSetSceneThumbnailsEnabled: (Boolean) -> Unit = {},
-    val onToggleKeepAwake: () -> Unit = {},
     val onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit = {},
     val onSelectSceneCollection: (String) -> Unit = {},
 )
+
+enum class ConnectionButtonTone {
+    Connected,
+    Warning,
+    Error,
+    Disconnected,
+}
+
+@Immutable
+data class ConnectionButtonPresentation(
+    val tooltipText: String,
+    val contentDescription: String,
+    val tone: ConnectionButtonTone,
+    val showProgress: Boolean,
+)
+
+fun resolveConnectionButtonPresentation(status: ConnectionStatus): ConnectionButtonPresentation =
+    when (status) {
+        ConnectionStatus.CONNECTED -> ConnectionButtonPresentation(
+            tooltipText = "Connected",
+            contentDescription = "Connection status: Connected",
+            tone = ConnectionButtonTone.Connected,
+            showProgress = false,
+        )
+        ConnectionStatus.CONNECTING -> ConnectionButtonPresentation(
+            tooltipText = "Connecting",
+            contentDescription = "Connection status: Connecting",
+            tone = ConnectionButtonTone.Warning,
+            showProgress = true,
+        )
+        ConnectionStatus.RECONNECTING -> ConnectionButtonPresentation(
+            tooltipText = "Reconnecting",
+            contentDescription = "Connection status: Reconnecting",
+            tone = ConnectionButtonTone.Warning,
+            showProgress = true,
+        )
+        ConnectionStatus.AUTH_FAILED -> ConnectionButtonPresentation(
+            tooltipText = "Authentication failed",
+            contentDescription = "Connection status: Authentication failed",
+            tone = ConnectionButtonTone.Error,
+            showProgress = false,
+        )
+        ConnectionStatus.DISCONNECTED -> ConnectionButtonPresentation(
+            tooltipText = "Disconnected",
+            contentDescription = "Connection status: Disconnected",
+            tone = ConnectionButtonTone.Disconnected,
+            showProgress = false,
+        )
+    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,7 +189,6 @@ fun ObsControlScreen(
     sceneThumbnails: Map<String, ByteArray> = emptyMap(),
     initialPreviewExpanded: Boolean = true,
     settings: AppSettings = AppSettings(),
-    keepAwakeActive: Boolean = false,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
     var showHostsSheet by rememberSaveable { mutableStateOf(false) }
@@ -226,56 +268,30 @@ fun ObsControlScreen(
                         }
                     },
                     actions = {
-                        IconButton(
-                            onClick = actions.onToggleKeepAwake,
-                            modifier = Modifier.semantics {
-                                role = Role.Switch
-                                toggleableState = if (keepAwakeActive) {
-                                    ToggleableState.On
-                                } else {
-                                    ToggleableState.Off
-                                }
-                                contentDescription = if (keepAwakeActive) {
-                                    "Keep screen awake: On"
-                                } else {
-                                    "Keep screen awake: Off"
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (keepAwakeActive) {
-                                    Icons.Rounded.Lightbulb
-                                } else {
-                                    Icons.Rounded.Bedtime
-                                },
-                                contentDescription = null,
-                                tint = if (keepAwakeActive) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                        IconButton(
-                            onClick = { showSettingsSheet = true },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
-                            )
-                        }
-                        if (isConnected) {
-                            StudioModeToggleChip(
-                                enabled = state.studioModeEnabled,
-                                onToggle = { actions.onToggleStudioMode(!state.studioModeEnabled) },
-                                modifier = Modifier.padding(end = 6.dp),
-                            )
-                        }
-                        ConnectionStatusPill(
+                        ConnectionStatusButton(
                             status = state.status,
                             onClick = { showHostsSheet = true },
-                            modifier = Modifier.padding(end = 12.dp),
                         )
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                                TooltipAnchorPosition.Below,
+                            ),
+                            tooltip = { PlainTooltip { Text("Settings") } },
+                            state = rememberTooltipState(),
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            IconButton(
+                                onClick = { showSettingsSheet = true },
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Settings"
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = null,
+                                )
+                            }
+                        }
                     },
                 )
             },
@@ -457,9 +473,11 @@ fun ObsControlScreen(
     if (showSettingsSheet) {
         SettingsSheet(
             isConnected = isConnected,
+            studioModeEnabled = state.studioModeEnabled,
             sceneCollections = state.sceneCollections,
             currentSceneCollection = state.currentSceneCollection,
             settings = settings,
+            onToggleStudioMode = actions.onToggleStudioMode,
             onSelectSceneCollection = actions.onSelectSceneCollection,
             onUpdateSettings = actions.onUpdateSettings,
             onDismiss = { showSettingsSheet = false },
@@ -592,45 +610,6 @@ private fun DeckTabContent(
 }
 
 @Composable
-private fun StudioModeToggleChip(
-    enabled: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val broadcast = LocalBroadcastColors.current
-    FilterChip(
-        selected = enabled,
-        onClick = onToggle,
-        label = {
-            Text(
-                text = "Studio",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Rounded.ViewWeek,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-        },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = broadcast.previewGreen,
-            selectedLabelColor = broadcast.onPreviewGreen,
-            selectedLeadingIconColor = broadcast.onPreviewGreen,
-        ),
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .defaultMinSize(minHeight = 36.dp)
-            .semantics {
-                selected = enabled
-                contentDescription = if (enabled) "Studio Mode enabled" else "Studio Mode disabled"
-            },
-    )
-}
-
-@Composable
 private fun StudioModeTakeBar(
     previewScene: String?,
     transitions: List<String>,
@@ -747,78 +726,64 @@ private fun StudioModeTakeBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConnectionStatusPill(
+private fun ConnectionStatusButton(
     status: ConnectionStatus,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val broadcast = LocalBroadcastColors.current
-    val (label, containerColor, contentColor) = when (status) {
-        ConnectionStatus.DISCONNECTED -> Triple(
-            "Disconnected",
-            MaterialTheme.colorScheme.surfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        ConnectionStatus.CONNECTING -> Triple(
-            "Connecting",
-            broadcast.warningAmber,
-            broadcast.onWarningAmber,
-        )
-        ConnectionStatus.CONNECTED -> Triple(
-            "Connected",
-            broadcast.connectedGreen,
-            broadcast.onConnectedGreen,
-        )
-        ConnectionStatus.RECONNECTING -> Triple(
-            "Reconnecting",
-            broadcast.warningAmber,
-            broadcast.onWarningAmber,
-        )
-        ConnectionStatus.AUTH_FAILED -> Triple(
-            "AuthFailed",
-            broadcast.programRed,
-            broadcast.onProgramRed,
-        )
+    val presentation = remember(status) { resolveConnectionButtonPresentation(status) }
+    val (containerColor, contentColor) = when (presentation.tone) {
+        ConnectionButtonTone.Connected -> broadcast.connectedGreen to broadcast.onConnectedGreen
+        ConnectionButtonTone.Warning -> broadcast.warningAmber to broadcast.onWarningAmber
+        ConnectionButtonTone.Error -> broadcast.programRed to broadcast.onProgramRed
+        ConnectionButtonTone.Disconnected ->
+            MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .defaultMinSize(minHeight = 36.dp)
-            .semantics { contentDescription = "Connection status: $label" },
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            TooltipAnchorPosition.Below,
+        ),
+        tooltip = { PlainTooltip { Text(presentation.tooltipText) } },
+        state = rememberTooltipState(),
+        modifier = modifier,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.semantics {
+                contentDescription = presentation.contentDescription
+            },
         ) {
-            if (status == ConnectionStatus.CONNECTING || status == ConnectionStatus.RECONNECTING) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
-                    color = contentColor,
-                )
-            } else {
-                Icon(
-                    imageVector = when (status) {
-                        ConnectionStatus.CONNECTED -> Icons.Rounded.Link
-                        ConnectionStatus.AUTH_FAILED -> Icons.Rounded.Warning
-                        else -> Icons.Rounded.LinkOff
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
+            Surface(
+                shape = CircleShape,
+                color = containerColor,
+                contentColor = contentColor,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (presentation.showProgress) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = contentColor,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when (presentation.tone) {
+                                ConnectionButtonTone.Connected -> Icons.Rounded.Link
+                                ConnectionButtonTone.Error -> Icons.Rounded.Warning
+                                ConnectionButtonTone.Warning,
+                                ConnectionButtonTone.Disconnected -> Icons.Rounded.LinkOff
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
     }
 }
@@ -1031,6 +996,25 @@ private fun EmptyStatePreview() {
     }
 }
 
+@Preview(name = "Connecting Light", showBackground = true)
+@Preview(name = "Connecting Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ConnectingPreview() {
+    ObsControlTheme(dynamicColor = false) {
+        ObsControlScreen(
+            state = emptyObsStateSnapshot(
+                status = ConnectionStatus.CONNECTING,
+                hostDisplay = "192.168.1.50:4455",
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
+            ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+        )
+    }
+}
+
 @Preview(name = "Reconnecting Light", showBackground = true)
 @Preview(name = "Reconnecting Dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
@@ -1104,7 +1088,6 @@ private fun LandscapeTwoPanePreview() {
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
-            keepAwakeActive = true,
         )
     }
 }
@@ -1131,7 +1114,6 @@ private fun StudioModeLargeFontPreview() {
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
-            keepAwakeActive = true,
         )
     }
 }
