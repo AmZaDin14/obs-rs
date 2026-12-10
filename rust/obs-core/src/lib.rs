@@ -1,7 +1,13 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use obws::events::Event;
+use obws::requests::inputs::{InputId, Volume};
+use obws::requests::scenes::SceneId;
+use obws::requests::EventSubscription;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
@@ -22,7 +28,30 @@ pub struct ObsScene {
     pub index: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ObsAudioInput {
+    pub name: String,
+    pub volume_mul: f32,
+    pub volume_db: f32,
+    pub muted: bool,
+    pub is_global: bool,
+    pub in_program_scene: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct ObsMeterChannel {
+    pub magnitude: f32,
+    pub peak: f32,
+    pub input_peak: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ObsAudioMeter {
+    pub name: String,
+    pub levels: Vec<ObsMeterChannel>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ObsStateSnapshot {
     pub status: ConnectionStatus,
     pub host_display: Option<String>,
@@ -33,6 +62,7 @@ pub struct ObsStateSnapshot {
     pub studio_mode_enabled: bool,
     pub transitions: Vec<String>,
     pub current_transition: Option<String>,
+    pub audio_inputs: Vec<ObsAudioInput>,
 }
 
 impl Default for ObsStateSnapshot {
@@ -47,6 +77,7 @@ impl Default for ObsStateSnapshot {
             studio_mode_enabled: false,
             transitions: Vec::new(),
             current_transition: None,
+            audio_inputs: Vec::new(),
         }
     }
 }
@@ -54,6 +85,19 @@ impl Default for ObsStateSnapshot {
 #[uniffi::export(callback_interface)]
 pub trait ObsEventListener: Send + Sync {
     fn on_state_snapshot(&self, snapshot: ObsStateSnapshot);
+    fn on_audio_meters(&self, meters: Vec<ObsAudioMeter>);
+}
+
+const VOLUME_THROTTLE: Duration = Duration::from_millis(40);
+const VOLUME_SETTLE_WINDOW: Duration = Duration::from_millis(150);
+
+#[derive(Default)]
+struct VolumeDragState {
+    active: bool,
+    suppress_until: Option<Instant>,
+    last_sent_at: Option<Instant>,
+    pending_mul: Option<f32>,
+    flush_scheduled: bool,
 }
 
 struct ActiveSession {
@@ -68,6 +112,8 @@ pub struct ObsController {
     snapshot: Arc<Mutex<ObsStateSnapshot>>,
     session: Arc<Mutex<Option<ActiveSession>>>,
     connect_task: Mutex<Option<JoinHandle<()>>>,
+    volume_drags: Arc<Mutex<HashMap<String, VolumeDragState>>>,
+    meters_enabled: Arc<AtomicBool>,
 }
 
 impl Drop for ObsController {
@@ -97,6 +143,8 @@ impl ObsController {
             snapshot: Arc::new(Mutex::new(ObsStateSnapshot::default())),
             session: Arc::new(Mutex::new(None)),
             connect_task: Mutex::new(None),
+            volume_drags: Arc::new(Mutex::new(HashMap::new())),
+            meters_enabled: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -114,11 +162,14 @@ impl ObsController {
             s.studio_mode_enabled = false;
             s.transitions.clear();
             s.current_transition = None;
+            s.audio_inputs.clear();
         });
 
         let listener = self.listener.clone();
         let snapshot = self.snapshot.clone();
         let session_slot = self.session.clone();
+        let volume_drags = self.volume_drags.clone();
+        let meters_enabled = self.meters_enabled.clone();
 
         let handle = self.runtime.as_ref().unwrap().spawn(async move {
             let client = match obws::Client::connect(&host, port, password.as_deref()).await {
@@ -170,33 +221,49 @@ impl ObsController {
                 ),
                 Err(_) => (Vec::new(), None),
             };
+            let audio_inputs = fetch_audio_inputs(&client, program_scene.as_deref()).await;
 
             let events = client.events();
-
-            {
-                let mut guard = snapshot.lock().unwrap();
-                guard.status = ConnectionStatus::Connected;
-                guard.error_message = None;
-                guard.scenes = scenes;
-                guard.program_scene = program_scene;
-                guard.preview_scene = preview_scene;
-                guard.studio_mode_enabled = studio_mode_enabled;
-                guard.transitions = transitions;
-                guard.current_transition = current_transition;
-                let snap = guard.clone();
-                drop(guard);
-                listener.on_state_snapshot(snap);
+            let client = Arc::new(client);
+            if meters_enabled.load(Ordering::Relaxed) {
+                let _ = client.reidentify(desired_subscriptions(true)).await;
             }
 
             let listener_ev = listener.clone();
             let snapshot_ev = snapshot.clone();
+            let client_ev = client.clone();
+            let drags_ev = volume_drags.clone();
             let event_task = tokio::spawn(async move {
                 if let Ok(mut stream) = events {
                     while let Some(event) = stream.next().await {
+                        if let Event::InputVolumeMeters { inputs } = event {
+                            let meters = inputs
+                                .into_iter()
+                                .map(|m| ObsAudioMeter {
+                                    name: m.name,
+                                    levels: m
+                                        .levels
+                                        .into_iter()
+                                        .map(|ch| ObsMeterChannel {
+                                            magnitude: ch[0],
+                                            peak: ch[1],
+                                            input_peak: ch[2],
+                                        })
+                                        .collect(),
+                                })
+                                .collect();
+                            listener_ev.on_audio_meters(meters);
+                            continue;
+                        }
                         let updated = match event {
                             Event::CurrentProgramSceneChanged { id } => {
+                                let active_sources =
+                                    collect_scene_source_names(&client_ev, &id.name).await;
                                 let mut guard = snapshot_ev.lock().unwrap();
                                 guard.program_scene = Some(id.name);
+                                for input in &mut guard.audio_inputs {
+                                    input.in_program_scene = active_sources.contains(&input.name);
+                                }
                                 Some(guard.clone())
                             }
                             Event::CurrentPreviewSceneChanged { id } => {
@@ -228,6 +295,59 @@ impl ObsController {
                                     .collect();
                                 Some(guard.clone())
                             }
+                            Event::SceneItemCreated { scene, .. }
+                            | Event::SceneItemRemoved { scene, .. } => {
+                                let prog = snapshot_ev.lock().unwrap().program_scene.clone();
+                                if prog.as_deref() == Some(scene.name.as_str()) {
+                                    let active_sources =
+                                        collect_scene_source_names(&client_ev, &scene.name).await;
+                                    let mut guard = snapshot_ev.lock().unwrap();
+                                    for input in &mut guard.audio_inputs {
+                                        input.in_program_scene =
+                                            active_sources.contains(&input.name);
+                                    }
+                                    Some(guard.clone())
+                                } else {
+                                    None
+                                }
+                            }
+                            Event::InputCreated { .. }
+                            | Event::InputRemoved { .. }
+                            | Event::InputNameChanged { .. } => {
+                                let prog = snapshot_ev.lock().unwrap().program_scene.clone();
+                                let audio_inputs =
+                                    fetch_audio_inputs(&client_ev, prog.as_deref()).await;
+                                let mut guard = snapshot_ev.lock().unwrap();
+                                guard.audio_inputs = audio_inputs;
+                                Some(guard.clone())
+                            }
+                            Event::InputMuteStateChanged { id, muted } => {
+                                let mut guard = snapshot_ev.lock().unwrap();
+                                if let Some(inp) =
+                                    guard.audio_inputs.iter_mut().find(|i| i.name == id.name)
+                                {
+                                    inp.muted = muted;
+                                    Some(guard.clone())
+                                } else {
+                                    None
+                                }
+                            }
+                            Event::InputVolumeChanged { id, mul, db } => {
+                                if is_echo_suppressed(&drags_ev, &id.name) {
+                                    None
+                                } else {
+                                    let mut guard = snapshot_ev.lock().unwrap();
+                                    if let Some(inp) =
+                                        guard.audio_inputs.iter_mut().find(|i| i.name == id.name)
+                                    {
+                                        inp.volume_mul = mul as f32;
+                                        inp.volume_db = db as f32;
+                                        Some(guard.clone())
+                                    } else {
+                                        None
+                                    }
+                                }
+                            }
                             _ => None,
                         };
                         if let Some(snap) = updated {
@@ -245,9 +365,25 @@ impl ObsController {
             });
 
             *session_slot.lock().unwrap() = Some(ActiveSession {
-                client: Arc::new(client),
+                client,
                 task: event_task,
             });
+
+            {
+                let mut guard = snapshot.lock().unwrap();
+                guard.status = ConnectionStatus::Connected;
+                guard.error_message = None;
+                guard.scenes = scenes;
+                guard.program_scene = program_scene;
+                guard.preview_scene = preview_scene;
+                guard.studio_mode_enabled = studio_mode_enabled;
+                guard.transitions = transitions;
+                guard.current_transition = current_transition;
+                guard.audio_inputs = audio_inputs;
+                let snap = guard.clone();
+                drop(guard);
+                listener.on_state_snapshot(snap);
+            }
         });
 
         *self.connect_task.lock().unwrap() = Some(handle);
@@ -264,6 +400,7 @@ impl ObsController {
             s.studio_mode_enabled = false;
             s.transitions.clear();
             s.current_transition = None;
+            s.audio_inputs.clear();
         });
     }
 
@@ -304,12 +441,151 @@ impl ObsController {
         });
     }
 
+    pub fn set_input_muted(&self, input_name: String, muted: bool) {
+        let client = self
+            .session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.client.clone());
+        let Some(client) = client else {
+            return;
+        };
+        let listener = self.listener.clone();
+        let snapshot = self.snapshot.clone();
+        self.runtime.as_ref().unwrap().spawn(async move {
+            if let Err(err) = client
+                .inputs()
+                .set_muted(InputId::Name(input_name.as_str()), muted)
+                .await
+            {
+                let mut guard = snapshot.lock().unwrap();
+                guard.error_message = Some(err.to_string());
+                let snap = guard.clone();
+                drop(guard);
+                listener.on_state_snapshot(snap);
+            }
+        });
+    }
+
+    pub fn set_input_volume(&self, input_name: String, fader_pos: f32) {
+        let mul = fader_pos_to_mul(fader_pos);
+        let db = mul_to_db(mul);
+        self.update_snapshot(|s| {
+            if let Some(inp) = s.audio_inputs.iter_mut().find(|i| i.name == input_name) {
+                inp.volume_mul = mul;
+                inp.volume_db = db;
+            }
+        });
+
+        let Some(client) = self.active_client() else {
+            return;
+        };
+
+        let mut immediate_send = None;
+        let mut schedule_wait = None;
+        {
+            let mut drags = self.volume_drags.lock().unwrap();
+            let entry = drags.entry(input_name.clone()).or_default();
+            entry.active = true;
+            entry.suppress_until = None;
+            let now = Instant::now();
+            if entry
+                .last_sent_at
+                .is_none_or(|t| now.duration_since(t) >= VOLUME_THROTTLE)
+            {
+                entry.last_sent_at = Some(now);
+                entry.pending_mul = None;
+                immediate_send = Some(mul);
+            } else {
+                entry.pending_mul = Some(mul);
+                if !entry.flush_scheduled {
+                    entry.flush_scheduled = true;
+                    let elapsed = now.duration_since(entry.last_sent_at.unwrap());
+                    schedule_wait = Some(VOLUME_THROTTLE.saturating_sub(elapsed));
+                }
+            }
+        }
+
+        if let Some(m) = immediate_send {
+            self.spawn_set_volume(client, input_name, m);
+        } else if let Some(wait) = schedule_wait {
+            let drags = self.volume_drags.clone();
+            let listener = self.listener.clone();
+            let snapshot = self.snapshot.clone();
+            self.runtime.as_ref().unwrap().spawn(async move {
+                tokio::time::sleep(wait).await;
+                let flush_mul = {
+                    let mut guard = drags.lock().unwrap();
+                    if let Some(entry) = guard.get_mut(&input_name) {
+                        entry.flush_scheduled = false;
+                        if let Some(m) = entry.pending_mul.take() {
+                            entry.last_sent_at = Some(Instant::now());
+                            Some(m)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some(m) = flush_mul {
+                    send_set_volume(&client, &input_name, m, &snapshot, &listener).await;
+                }
+            });
+        }
+    }
+
+    pub fn finish_input_volume_drag(&self, input_name: String) {
+        let pending = {
+            let mut drags = self.volume_drags.lock().unwrap();
+            let entry = drags.entry(input_name.clone()).or_default();
+            entry.active = false;
+            entry.suppress_until = Some(Instant::now() + VOLUME_SETTLE_WINDOW);
+            let m = entry.pending_mul.take();
+            if m.is_some() {
+                entry.last_sent_at = Some(Instant::now());
+            }
+            m
+        };
+        if let (Some(m), Some(client)) = (pending, self.active_client()) {
+            self.spawn_set_volume(client, input_name, m);
+        }
+    }
+
+    pub fn set_audio_meters_enabled(&self, enabled: bool) {
+        self.meters_enabled.store(enabled, Ordering::Relaxed);
+        let Some(client) = self.active_client() else {
+            return;
+        };
+        let subs = desired_subscriptions(enabled);
+        self.runtime.as_ref().unwrap().spawn(async move {
+            let _ = client.reidentify(subs).await;
+        });
+    }
+
     pub fn current_snapshot(&self) -> ObsStateSnapshot {
         self.snapshot.lock().unwrap().clone()
     }
 }
 
 impl ObsController {
+    fn active_client(&self) -> Option<Arc<obws::Client>> {
+        self.session
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|s| s.client.clone())
+    }
+
+    fn spawn_set_volume(&self, client: Arc<obws::Client>, input_name: String, mul: f32) {
+        let listener = self.listener.clone();
+        let snapshot = self.snapshot.clone();
+        self.runtime.as_ref().unwrap().spawn(async move {
+            send_set_volume(&client, &input_name, mul, &snapshot, &listener).await;
+        });
+    }
+
     fn abort_active(&self) {
         if let Some(task) = self.connect_task.lock().unwrap().take() {
             task.abort();
@@ -317,6 +593,7 @@ impl ObsController {
         if let Some(session) = self.session.lock().unwrap().take() {
             session.task.abort();
         }
+        self.volume_drags.lock().unwrap().clear();
     }
 
     fn spawn_command<F, Fut>(&self, op: F)
@@ -359,7 +636,206 @@ impl ObsController {
     }
 }
 
+#[uniffi::export]
+pub fn fader_pos_to_mul(pos: f32) -> f32 {
+    if pos.is_nan() {
+        return 0.0;
+    }
+    pos.clamp(0.0, 1.0).powi(3)
+}
+
+#[uniffi::export]
+pub fn mul_to_fader_pos(mul: f32) -> f32 {
+    if mul.is_nan() || mul <= 0.0 {
+        return 0.0;
+    }
+    mul.clamp(0.0, 1.0).cbrt()
+}
+
+#[uniffi::export]
+pub fn mul_to_db(mul: f32) -> f32 {
+    if mul.is_nan() || mul <= 0.0 {
+        f32::NEG_INFINITY
+    } else {
+        20.0 * mul.log10()
+    }
+}
+
+#[uniffi::export]
+pub fn db_to_mul(db: f32) -> f32 {
+    if db.is_nan() || (db.is_infinite() && db.is_sign_negative()) {
+        0.0
+    } else {
+        10.0_f32.powf(db / 20.0)
+    }
+}
+
+#[uniffi::export]
+pub fn format_db(db: f32) -> String {
+    if !db.is_finite() || db <= -96.0 {
+        "-∞".to_string()
+    } else {
+        format!("{db:.1} dB")
+    }
+}
+
+fn desired_subscriptions(meters_enabled: bool) -> EventSubscription {
+    if meters_enabled {
+        EventSubscription::ALL | EventSubscription::INPUT_VOLUME_METERS
+    } else {
+        EventSubscription::ALL
+    }
+}
+
+fn is_echo_suppressed(drags: &Mutex<HashMap<String, VolumeDragState>>, name: &str) -> bool {
+    let guard = drags.lock().unwrap();
+    guard
+        .get(name)
+        .is_some_and(|d| d.active || d.suppress_until.is_some_and(|u| Instant::now() < u))
+}
+
+async fn send_set_volume(
+    client: &obws::Client,
+    input_name: &str,
+    mul: f32,
+    snapshot: &Mutex<ObsStateSnapshot>,
+    listener: &Arc<dyn ObsEventListener>,
+) {
+    if let Err(err) = client
+        .inputs()
+        .set_volume(InputId::Name(input_name), Volume::Mul(mul))
+        .await
+    {
+        let mut guard = snapshot.lock().unwrap();
+        guard.error_message = Some(err.to_string());
+        let snap = guard.clone();
+        drop(guard);
+        listener.on_state_snapshot(snap);
+    }
+}
+
 fn is_auth_error(err: &obws::error::Error) -> bool {
     let dbg = format!("{err:?}");
     dbg.contains("4009") || dbg.to_lowercase().contains("authentication failed")
+}
+
+async fn collect_scene_source_names(client: &obws::Client, scene_name: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let Ok(items) = client.scene_items().list(SceneId::Name(scene_name)).await else {
+        return names;
+    };
+    for item in items {
+        if item.is_group == Some(true) {
+            if let Ok(group_items) = client
+                .scene_items()
+                .list_group(SceneId::Name(&item.source_name))
+                .await
+            {
+                for gi in group_items {
+                    names.insert(gi.source_name);
+                }
+            }
+        } else {
+            names.insert(item.source_name);
+        }
+    }
+    names
+}
+
+async fn fetch_audio_inputs(
+    client: &obws::Client,
+    program_scene: Option<&str>,
+) -> Vec<ObsAudioInput> {
+    let Ok(inputs) = client.inputs().list(None).await else {
+        return Vec::new();
+    };
+
+    let mut globals = HashSet::new();
+    if let Ok(specials) = client.inputs().specials().await {
+        for name in [
+            specials.desktop1,
+            specials.desktop2,
+            specials.mic1,
+            specials.mic2,
+            specials.mic3,
+            specials.mic4,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            globals.insert(name);
+        }
+    }
+
+    let active_sources = match program_scene {
+        Some(scene) => collect_scene_source_names(client, scene).await,
+        None => HashSet::new(),
+    };
+
+    let mut result = Vec::new();
+    for input in inputs {
+        let name = input.id.name;
+        let Ok(vol) = client.inputs().volume(InputId::Name(name.as_str())).await else {
+            continue;
+        };
+        let muted = client
+            .inputs()
+            .muted(InputId::Name(name.as_str()))
+            .await
+            .unwrap_or(false);
+        let is_global = globals.contains(&name);
+        let in_program_scene = active_sources.contains(&name);
+        result.push(ObsAudioInput {
+            name,
+            volume_mul: vol.mul,
+            volume_db: vol.db,
+            muted,
+            is_global,
+            in_program_scene,
+        });
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cubic_fader_edges_and_round_trip() {
+        assert_eq!(fader_pos_to_mul(0.0), 0.0);
+        assert_eq!(fader_pos_to_mul(1.0), 1.0);
+        assert_eq!(fader_pos_to_mul(-0.5), 0.0);
+        assert_eq!(fader_pos_to_mul(1.5), 1.0);
+
+        let mid_mul = fader_pos_to_mul(0.5);
+        assert!((mid_mul - 0.125).abs() < 1e-6);
+        assert!((mul_to_fader_pos(mid_mul) - 0.5).abs() < 1e-6);
+        assert_eq!(mul_to_fader_pos(0.0), 0.0);
+        assert_eq!(mul_to_fader_pos(1.0), 1.0);
+    }
+
+    #[test]
+    fn db_conversion_edges_and_round_trip() {
+        assert!(mul_to_db(0.0).is_infinite() && mul_to_db(0.0).is_sign_negative());
+        assert_eq!(mul_to_db(1.0), 0.0);
+        assert!((mul_to_db(0.1) - (-20.0)).abs() < 1e-4);
+
+        assert_eq!(db_to_mul(f32::NEG_INFINITY), 0.0);
+        assert_eq!(db_to_mul(f32::NAN), 0.0);
+        assert_eq!(db_to_mul(0.0), 1.0);
+        assert!((db_to_mul(-20.0) - 0.1).abs() < 1e-6);
+
+        let mul = fader_pos_to_mul(0.75);
+        let db = mul_to_db(mul);
+        assert!((db_to_mul(db) - mul).abs() < 1e-5);
+    }
+
+    #[test]
+    fn format_db_displays_floor_and_tenths() {
+        assert_eq!(format_db(f32::NEG_INFINITY), "-∞");
+        assert_eq!(format_db(-100.0), "-∞");
+        assert_eq!(format_db(0.0), "0.0 dB");
+        assert_eq!(format_db(-18.06), "-18.1 dB");
+    }
 }

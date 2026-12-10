@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
                 val state by repository.state.collectAsStateWithLifecycle()
                 ObsControlScreen(
                     state = state,
+                    audioMetersFlow = repository.audioMeters,
                     onConnect = repository::connect,
                     onDisconnect = repository::disconnect,
                     onSelectScene = { sceneName ->
@@ -31,6 +32,10 @@ class MainActivity : ComponentActivity() {
                     onToggleStudioMode = repository::setStudioModeEnabled,
                     onTriggerTake = repository::triggerTake,
                     onSelectTransition = repository::setTransition,
+                    onSetInputMuted = repository::setInputMuted,
+                    onSetInputVolume = repository::setInputVolume,
+                    onFinishInputVolumeDrag = repository::finishInputVolumeDrag,
+                    onSetAudioMetersEnabled = repository::setAudioMetersEnabled,
                 )
             }
         }
