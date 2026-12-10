@@ -47,6 +47,7 @@ interface ObsRepository {
     fun setInputVolume(inputName: String, faderPos: Float)
     fun finishInputVolumeDrag(inputName: String)
     fun setAudioMetersEnabled(enabled: Boolean)
+    fun setSceneCollection(name: String)
     fun parseObswsUri(raw: String): Result<ObsWsUri>
 }
 
@@ -65,6 +66,8 @@ class RustObsRepository : ObsRepository {
             activeEditScene = null,
             sceneItems = emptyList(),
             audioInputs = emptyList(),
+            sceneCollections = emptyList(),
+            currentSceneCollection = null,
         )
     )
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
@@ -160,6 +163,10 @@ class RustObsRepository : ObsRepository {
         }
     }
 
+    override fun setSceneCollection(name: String) {
+        controller.setSceneCollection(name)
+    }
+
     override fun parseObswsUri(raw: String): Result<ObsWsUri> =
         runCatching { rustParseObswsUri(raw) }
 }
@@ -219,6 +226,8 @@ class FakeObsRepository(
                 activeEditScene = null,
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
             )
         }
         _audioMeters.value = emptyMap()
@@ -320,6 +329,10 @@ class FakeObsRepository(
         if (!enabled) {
             _audioMeters.value = emptyMap()
         }
+    }
+
+    override fun setSceneCollection(name: String) {
+        _state.update { it.copy(currentSceneCollection = name) }
     }
 
     override fun parseObswsUri(raw: String): Result<ObsWsUri> {

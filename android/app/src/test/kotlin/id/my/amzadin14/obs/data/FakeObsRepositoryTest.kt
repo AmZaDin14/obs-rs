@@ -37,6 +37,8 @@ class FakeObsRepositoryTest {
                 activeEditScene = "Camera 1",
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
             )
         )
 
@@ -65,6 +67,8 @@ class FakeObsRepositoryTest {
                 activeEditScene = "Camera 1",
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
             )
         )
 
@@ -103,6 +107,8 @@ class FakeObsRepositoryTest {
                 activeEditScene = null,
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
             )
         )
 
@@ -131,6 +137,8 @@ class FakeObsRepositoryTest {
                 activeEditScene = "Main Camera",
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
             )
         )
 
@@ -193,6 +201,8 @@ class FakeObsRepositoryTest {
                     ),
                 ),
                 audioInputs = emptyList(),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
             )
         )
 
@@ -228,6 +238,8 @@ class FakeObsRepositoryTest {
                         inProgramScene = false,
                     )
                 ),
+                sceneCollections = emptyList(),
+                currentSceneCollection = null,
             ),
             initialMeters = mapOf(
                 "Mic/Aux" to ObsAudioMeter(
