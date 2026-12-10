@@ -8,12 +8,15 @@ import uniffi.obs_core.ConnectionStatus
 import uniffi.obs_core.ObsController
 import uniffi.obs_core.ObsEventListener
 import uniffi.obs_core.ObsStateSnapshot
+import uniffi.obs_core.ObsWsUri
+import uniffi.obs_core.parseObswsUri as rustParseObswsUri
 
 interface ObsRepository {
     val state: StateFlow<ObsStateSnapshot>
     fun connect(host: String, port: Int, password: String?)
     fun disconnect()
     fun setProgramScene(sceneName: String)
+    fun parseObswsUri(raw: String): Result<ObsWsUri>
 }
 
 class RustObsRepository : ObsRepository {
@@ -45,6 +48,9 @@ class RustObsRepository : ObsRepository {
     override fun setProgramScene(sceneName: String) {
         controller.setProgramScene(sceneName)
     }
+
+    override fun parseObswsUri(raw: String): Result<ObsWsUri> =
+        runCatching { rustParseObswsUri(raw) }
 }
 
 class FakeObsRepository(
@@ -80,5 +86,21 @@ class FakeObsRepository(
 
     override fun setProgramScene(sceneName: String) {
         _state.update { it.copy(programScene = sceneName) }
+    }
+
+    override fun parseObswsUri(raw: String): Result<ObsWsUri> {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("obsws://", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Invalid scheme"))
+        }
+        val rest = trimmed.substring(8)
+        val slash = rest.indexOf('/')
+        val authority = if (slash >= 0) rest.take(slash) else rest
+        val pw = if (slash >= 0) rest.substring(slash + 1).ifEmpty { null } else null
+        val colon = authority.lastIndexOf(':')
+        val host = if (colon >= 0) authority.take(colon) else authority
+        val port = if (colon >= 0) authority.substring(colon + 1).toIntOrNull() ?: return Result.failure(IllegalArgumentException("Invalid port")) else 4455
+        if (host.isBlank()) return Result.failure(IllegalArgumentException("Invalid host"))
+        return Result.success(ObsWsUri(host = host, port = port.toUShort(), password = pw))
     }
 }
