@@ -10,12 +10,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,10 +30,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -39,9 +44,11 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
@@ -69,9 +76,14 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -111,6 +123,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import id.my.amzadin14.obs.data.AppSettings
 import id.my.amzadin14.obs.data.Host
 import id.my.amzadin14.obs.data.PreviewFrames
 import id.my.amzadin14.obs.ui.theme.LocalBroadcastColors
@@ -161,12 +174,18 @@ fun ObsControlScreen(
     previewFrames: PreviewFrames = PreviewFrames(),
     onSetPreviewPolling: (enabled: Boolean, intervalMs: Int, width: Int, height: Int) -> Unit = { _, _, _, _ -> },
     initialPreviewExpanded: Boolean = true,
+    settings: AppSettings = AppSettings(),
+    keepAwakeActive: Boolean = false,
+    onToggleKeepAwake: () -> Unit = {},
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit = {},
+    onSelectSceneCollection: (String) -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(initialTab) }
     var showHostsSheet by rememberSaveable { mutableStateOf(false) }
     var showHostForm by rememberSaveable { mutableStateOf(false) }
     var editingHostId by rememberSaveable { mutableStateOf<String?>(null) }
     var showQrScanner by rememberSaveable { mutableStateOf(false) }
+    var showSettingsSheet by rememberSaveable { mutableStateOf(false) }
     var previewExpanded by rememberSaveable { mutableStateOf(initialPreviewExpanded) }
     val isConnected = state.status == ConnectionStatus.CONNECTED
 
@@ -194,8 +213,13 @@ fun ObsControlScreen(
     }
 
     val shouldPollPreview = isConnected && previewExpanded && isForeground
-    LaunchedEffect(shouldPollPreview) {
-        onSetPreviewPolling(shouldPollPreview, 1000, 640, 360)
+    LaunchedEffect(shouldPollPreview, settings.previewFps, settings.previewResolution) {
+        onSetPreviewPolling(
+            shouldPollPreview,
+            settings.previewFps.intervalMs,
+            settings.previewResolution.width,
+            settings.previewResolution.height,
+        )
     }
 
     LaunchedEffect(selectedTab, isForeground, state.status) {
@@ -205,130 +229,274 @@ fun ObsControlScreen(
         onSetAudioMetersEnabled(active)
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = "OBS Control",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (state.hostDisplay != null) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isTwoPane = maxWidth >= 600.dp || maxHeight < 480.dp
+        val adaptiveGutter = if (maxWidth >= 840.dp) 24.dp else 16.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Column {
                             Text(
-                                text = activeHost?.name?.let { "$it · ws://${state.hostDisplay}" }
-                                    ?: "ws://${state.hostDisplay}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = "OBS Control",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (state.hostDisplay != null) {
+                                Text(
+                                    text = activeHost?.name?.let { "$it · ws://${state.hostDisplay}" }
+                                        ?: "ws://${state.hostDisplay}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onToggleKeepAwake,
+                            modifier = Modifier.semantics {
+                                role = Role.Switch
+                                toggleableState = if (keepAwakeActive) {
+                                    ToggleableState.On
+                                } else {
+                                    ToggleableState.Off
+                                }
+                                contentDescription = if (keepAwakeActive) {
+                                    "Keep screen awake: On"
+                                } else {
+                                    "Keep screen awake: Off"
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (keepAwakeActive) {
+                                    Icons.Rounded.Lightbulb
+                                } else {
+                                    Icons.Rounded.Bedtime
+                                },
+                                contentDescription = null,
+                                tint = if (keepAwakeActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        IconButton(
+                            onClick = { showSettingsSheet = true },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Settings",
+                            )
+                        }
+                        if (isConnected) {
+                            StudioModeToggleChip(
+                                enabled = state.studioModeEnabled,
+                                onToggle = { onToggleStudioMode(!state.studioModeEnabled) },
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
+                        ConnectionStatusPill(
+                            status = state.status,
+                            onClick = { showHostsSheet = true },
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                    },
+                )
+            },
+            bottomBar = {
+                if (!isTwoPane) {
+                    Column {
+                        if (isConnected && state.studioModeEnabled) {
+                            StudioModeTakeBar(
+                                previewScene = state.previewScene,
+                                transitions = state.transitions,
+                                currentTransition = state.currentTransition,
+                                onTriggerTake = onTriggerTake,
+                                onSelectTransition = onSelectTransition,
+                            )
+                        }
+                        NavigationBar {
+                            DeckTab.entries.forEach { tab ->
+                                NavigationBarItem(
+                                    selected = selectedTab == tab,
+                                    onClick = { selectedTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = tab.label,
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                )
+                            }
                         }
                     }
-                },
-                actions = {
-                    if (isConnected) {
-                        StudioModeToggleChip(
-                            enabled = state.studioModeEnabled,
-                            onToggle = { onToggleStudioMode(!state.studioModeEnabled) },
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                    }
-                    ConnectionStatusPill(
-                        status = state.status,
-                        onClick = { showHostsSheet = true },
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
-                },
-            )
-        },
-        bottomBar = {
-            Column {
-                if (isConnected && state.studioModeEnabled) {
-                    StudioModeTakeBar(
-                        previewScene = state.previewScene,
-                        transitions = state.transitions,
-                        currentTransition = state.currentTransition,
-                        onTriggerTake = onTriggerTake,
-                        onSelectTransition = onSelectTransition,
-                    )
                 }
-                NavigationBar {
-                    DeckTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = selectedTab == tab,
-                            onClick = { selectedTab = tab },
-                            icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
+            },
+        ) { innerPadding ->
+            if (isTwoPane && isConnected) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(horizontal = adaptiveGutter),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.42f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        LivePreviewCard(
+                            studioModeEnabled = state.studioModeEnabled,
+                            programSceneName = state.programScene,
+                            previewSceneName = state.previewScene,
+                            previewFrames = previewFrames,
+                            fpsLabel = settings.previewFps.label,
+                            expanded = previewExpanded,
+                            onToggleExpanded = { previewExpanded = !previewExpanded },
+                        )
+                        if (state.studioModeEnabled) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                tonalElevation = 2.dp,
+                            ) {
+                                StudioModeTakeBar(
+                                    previewScene = state.previewScene,
+                                    transitions = state.transitions,
+                                    currentTransition = state.currentTransition,
+                                    onTriggerTake = onTriggerTake,
+                                    onSelectTransition = onSelectTransition,
                                 )
-                            },
-                            label = { Text(tab.label) },
-                        )
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight(),
+                    ) {
+                        SecondaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+                            DeckTab.entries.forEach { tab ->
+                                Tab(
+                                    selected = selectedTab == tab,
+                                    onClick = { selectedTab = tab },
+                                    text = { Text(tab.label, maxLines = 1) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = tab.icon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
+                            DeckTabContent(
+                                selectedTab = selectedTab,
+                                state = state,
+                                audioMetersFlow = audioMetersFlow,
+                                hosts = hosts,
+                                activeHost = activeHost,
+                                onOpenHosts = { showHostsSheet = true },
+                                onScanQr = { showQrScanner = true },
+                                onAddHost = {
+                                    editingHostId = null
+                                    showHostForm = true
+                                },
+                                onUpdateActiveHost = {
+                                    editingHostId = activeHost?.id
+                                    showHostForm = true
+                                },
+                                onDisconnect = onDisconnect,
+                                onSelectScene = onSelectScene,
+                                onSetSceneItemEnabled = onSetSceneItemEnabled,
+                                onSetInputMuted = onSetInputMuted,
+                                onSetInputVolume = onSetInputVolume,
+                                onFinishInputVolumeDrag = onFinishInputVolumeDrag,
+                            )
+                        }
                     }
                 }
-            }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            if (isConnected) {
-                LivePreviewCard(
-                    studioModeEnabled = state.studioModeEnabled,
-                    programSceneName = state.programScene,
-                    previewSceneName = state.previewScene,
-                    previewFrames = previewFrames,
-                    expanded = previewExpanded,
-                    onToggleExpanded = { previewExpanded = !previewExpanded },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                when (selectedTab) {
-                    DeckTab.Scenes -> ScenesPane(
-                        state = state,
-                        hasSavedHosts = hosts.isNotEmpty(),
-                        onOpenHosts = { showHostsSheet = true },
-                        onScanQr = { showQrScanner = true },
-                        onAddHost = {
-                            editingHostId = null
-                            showHostForm = true
-                        },
-                        onUpdateActiveHost = {
-                            editingHostId = activeHost?.id
-                            showHostForm = true
-                        },
-                        onDisconnect = onDisconnect,
-                        onSelectScene = onSelectScene,
-                    )
-                    DeckTab.Sources -> SourcesPane(
-                        state = state,
-                        onOpenConnect = { showHostsSheet = true },
-                        onSetSceneItemEnabled = onSetSceneItemEnabled,
-                    )
-                    DeckTab.Mixer -> AudioMixerPane(
-                        state = state,
-                        audioMetersFlow = audioMetersFlow,
-                        onOpenConnect = { showHostsSheet = true },
-                        onSetInputMuted = onSetInputMuted,
-                        onSetInputVolume = onSetInputVolume,
-                        onFinishInputVolumeDrag = onFinishInputVolumeDrag,
-                    )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                ) {
+                    if (isConnected) {
+                        LivePreviewCard(
+                            studioModeEnabled = state.studioModeEnabled,
+                            programSceneName = state.programScene,
+                            previewSceneName = state.previewScene,
+                            previewFrames = previewFrames,
+                            fpsLabel = settings.previewFps.label,
+                            expanded = previewExpanded,
+                            onToggleExpanded = { previewExpanded = !previewExpanded },
+                            modifier = Modifier.padding(horizontal = adaptiveGutter, vertical = 8.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    ) {
+                        DeckTabContent(
+                            selectedTab = selectedTab,
+                            state = state,
+                            audioMetersFlow = audioMetersFlow,
+                            hosts = hosts,
+                            activeHost = activeHost,
+                            onOpenHosts = { showHostsSheet = true },
+                            onScanQr = { showQrScanner = true },
+                            onAddHost = {
+                                editingHostId = null
+                                showHostForm = true
+                            },
+                            onUpdateActiveHost = {
+                                editingHostId = activeHost?.id
+                                showHostForm = true
+                            },
+                            onDisconnect = onDisconnect,
+                            onSelectScene = onSelectScene,
+                            onSetSceneItemEnabled = onSetSceneItemEnabled,
+                            onSetInputMuted = onSetInputMuted,
+                            onSetInputVolume = onSetInputVolume,
+                            onFinishInputVolumeDrag = onFinishInputVolumeDrag,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    if (showSettingsSheet) {
+        SettingsSheet(
+            isConnected = isConnected,
+            sceneCollections = state.sceneCollections,
+            currentSceneCollection = state.currentSceneCollection,
+            settings = settings,
+            onSelectSceneCollection = onSelectSceneCollection,
+            onUpdateSettings = onUpdateSettings,
+            onDismiss = { showSettingsSheet = false },
+        )
     }
 
     if (showHostsSheet) {
@@ -403,11 +571,57 @@ fun ObsControlScreen(
 }
 
 @Composable
+private fun DeckTabContent(
+    selectedTab: DeckTab,
+    state: ObsStateSnapshot,
+    audioMetersFlow: StateFlow<Map<String, ObsAudioMeter>>,
+    hosts: List<Host>,
+    activeHost: Host?,
+    onOpenHosts: () -> Unit,
+    onScanQr: () -> Unit,
+    onAddHost: () -> Unit,
+    onUpdateActiveHost: () -> Unit,
+    onDisconnect: () -> Unit,
+    onSelectScene: (String) -> Unit,
+    onSetSceneItemEnabled: (sceneName: String, itemId: Long, enabled: Boolean) -> Unit,
+    onSetInputMuted: (inputName: String, muted: Boolean) -> Unit,
+    onSetInputVolume: (inputName: String, faderPos: Float) -> Unit,
+    onFinishInputVolumeDrag: (inputName: String) -> Unit,
+) {
+    when (selectedTab) {
+        DeckTab.Scenes -> ScenesPane(
+            state = state,
+            hasSavedHosts = hosts.isNotEmpty(),
+            onOpenHosts = onOpenHosts,
+            onScanQr = onScanQr,
+            onAddHost = onAddHost,
+            onUpdateActiveHost = onUpdateActiveHost,
+            onDisconnect = onDisconnect,
+            onSelectScene = onSelectScene,
+        )
+        DeckTab.Sources -> SourcesPane(
+            state = state,
+            onOpenConnect = onOpenHosts,
+            onSetSceneItemEnabled = onSetSceneItemEnabled,
+        )
+        DeckTab.Mixer -> AudioMixerPane(
+            state = state,
+            audioMetersFlow = audioMetersFlow,
+            onOpenConnect = onOpenHosts,
+            onSetInputMuted = onSetInputMuted,
+            onSetInputVolume = onSetInputVolume,
+            onFinishInputVolumeDrag = onFinishInputVolumeDrag,
+        )
+    }
+}
+
+@Composable
 private fun LivePreviewCard(
     studioModeEnabled: Boolean,
     programSceneName: String?,
     previewSceneName: String?,
     previewFrames: PreviewFrames,
+    fpsLabel: String,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     modifier: Modifier = Modifier,
@@ -449,7 +663,7 @@ private fun LivePreviewCard(
                     )
                     if (expanded) {
                         Text(
-                            text = "1 fps",
+                            text = fpsLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -636,6 +850,7 @@ private fun StudioModeToggleChip(
             selectedLeadingIconColor = broadcast.onPreviewGreen,
         ),
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 36.dp)
             .semantics {
                 selected = enabled
@@ -802,6 +1017,7 @@ private fun ConnectionStatusPill(
         color = containerColor,
         contentColor = contentColor,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 36.dp)
             .semantics { contentDescription = "Connection status: $label" },
     ) {
@@ -1628,6 +1844,8 @@ private fun ConnectedPreview() {
                 activeEditScene = "Presentation Slides",
                 sceneItems = previewSceneItems,
                 audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1668,6 +1886,8 @@ private fun StudioModePreview() {
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
                 audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1708,6 +1928,8 @@ private fun CollapsedPreview() {
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
                 audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1750,6 +1972,8 @@ private fun SourcesNormalModePreview() {
                     activeEditScene = "Presentation Slides",
                     sceneItems = previewSceneItems,
                     audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
                 ),
                 onOpenConnect = {},
                 onSetSceneItemEnabled = { _, _, _ -> },
@@ -1778,6 +2002,8 @@ private fun SourcesStudioModePreview() {
                 activeEditScene = "Main Camera",
                 sceneItems = previewSceneItems,
                 audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1819,6 +2045,8 @@ private fun EmptyStatePreview() {
                 activeEditScene = null,
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = emptyList(),
@@ -1859,6 +2087,8 @@ private fun ReconnectingPreview() {
                 activeEditScene = null,
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
@@ -1899,10 +2129,108 @@ private fun AuthFailedPreview() {
                 activeEditScene = null,
                 sceneItems = emptyList(),
                 audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
             ),
             audioMetersFlow = MutableStateFlow(emptyMap()),
             hosts = listOf(previewHost),
             activeHostId = previewHost.id,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
+            onDisconnect = {},
+            onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
+        )
+    }
+}
+
+@Preview(
+    name = "Landscape 2-Pane Light",
+    showBackground = true,
+    widthDp = 840,
+    heightDp = 412,
+)
+@Preview(
+    name = "Landscape 2-Pane Dark",
+    showBackground = true,
+    widthDp = 840,
+    heightDp = 412,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun LandscapeTwoPanePreview() {
+    ObsControlTheme(dynamicColor = false) {
+        ObsControlScreen(
+            state = ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "192.168.1.50:4455",
+                errorMessage = null,
+                scenes = previewScenes,
+                programScene = "Presentation Slides",
+                previewScene = "Main Camera",
+                studioModeEnabled = true,
+                transitions = listOf("Cut", "Fade", "Stinger"),
+                currentTransition = "Fade",
+                activeEditScene = "Main Camera",
+                sceneItems = previewSceneItems,
+                audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
+            ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            keepAwakeActive = true,
+            onSelectHost = {},
+            onSaveAndConnectHost = {},
+            onDeleteHost = {},
+            onDisconnect = {},
+            onSelectScene = {},
+            onToggleStudioMode = {},
+            onTriggerTake = {},
+            onSelectTransition = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
+            onParseObswsUri = { Result.failure(IllegalStateException()) },
+        )
+    }
+}
+
+@Preview(name = "Studio Mode Large Font", showBackground = true, fontScale = 1.3f)
+@Composable
+private fun StudioModeLargeFontPreview() {
+    ObsControlTheme(dynamicColor = false) {
+        ObsControlScreen(
+            state = ObsStateSnapshot(
+                status = ConnectionStatus.CONNECTED,
+                hostDisplay = "192.168.1.50:4455",
+                errorMessage = null,
+                scenes = previewScenes,
+                programScene = "Presentation Slides",
+                previewScene = "Main Camera",
+                studioModeEnabled = true,
+                transitions = listOf("Cut", "Fade", "Stinger"),
+                currentTransition = "Fade",
+                activeEditScene = "Main Camera",
+                sceneItems = previewSceneItems,
+                audioInputs = emptyList(),
+                sceneCollections = listOf("Main Event", "Backup Deck"),
+                currentSceneCollection = "Main Event",
+            ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
+            hosts = listOf(previewHost),
+            activeHostId = previewHost.id,
+            keepAwakeActive = true,
             onSelectHost = {},
             onSaveAndConnectHost = {},
             onDeleteHost = {},
