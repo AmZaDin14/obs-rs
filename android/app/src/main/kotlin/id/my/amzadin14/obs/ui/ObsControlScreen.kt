@@ -44,10 +44,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import uniffi.obs_core.ObsAudioMeter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -80,13 +89,41 @@ enum class DeckTab(
 @Composable
 fun ObsControlScreen(
     state: ObsStateSnapshot,
+    audioMetersFlow: StateFlow<Map<String, ObsAudioMeter>>,
     onConnect: (host: String, port: Int, password: String?) -> Unit,
     onDisconnect: () -> Unit,
     onSelectScene: (String) -> Unit,
+    onSetInputMuted: (inputName: String, muted: Boolean) -> Unit,
+    onSetInputVolume: (inputName: String, faderPos: Float) -> Unit,
+    onFinishInputVolumeDrag: (inputName: String) -> Unit,
+    onSetAudioMetersEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(DeckTab.Scenes) }
     var showConnectDialog by rememberSaveable { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isForeground = true
+                Lifecycle.Event.ON_STOP -> isForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(selectedTab, isForeground, state.status) {
+        val active = selectedTab == DeckTab.Mixer &&
+            isForeground &&
+            state.status == ConnectionStatus.CONNECTED
+        onSetAudioMetersEnabled(active)
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -154,9 +191,13 @@ fun ObsControlScreen(
                     title = "Sources",
                     subtitle = "Scene Item toggles will appear here.",
                 )
-                DeckTab.Mixer -> PlaceholderPane(
-                    title = "Audio Mixer",
-                    subtitle = "Audio Input faders and peak meters will appear here.",
+                DeckTab.Mixer -> AudioMixerPane(
+                    state = state,
+                    audioMetersFlow = audioMetersFlow,
+                    onOpenConnect = { showConnectDialog = true },
+                    onSetInputMuted = onSetInputMuted,
+                    onSetInputVolume = onSetInputVolume,
+                    onFinishInputVolumeDrag = onFinishInputVolumeDrag,
                 )
             }
         }
@@ -361,7 +402,7 @@ private fun SceneTile(
 }
 
 @Composable
-private fun ConnectionEmptyState(
+internal fun ConnectionEmptyState(
     state: ObsStateSnapshot,
     onOpenConnect: () -> Unit,
 ) {
@@ -451,7 +492,7 @@ private fun ConnectionEmptyState(
 }
 
 @Composable
-private fun PlaceholderPane(
+internal fun PlaceholderPane(
     title: String,
     subtitle: String,
 ) {
@@ -571,10 +612,16 @@ private fun ConnectedPreview() {
                 errorMessage = null,
                 scenes = previewScenes,
                 programScene = "Presentation Slides",
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
@@ -591,10 +638,16 @@ private fun DisconnectedPreview() {
                 errorMessage = null,
                 scenes = emptyList(),
                 programScene = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
@@ -610,10 +663,16 @@ private fun ConnectingPreview() {
                 errorMessage = null,
                 scenes = emptyList(),
                 programScene = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
@@ -630,10 +689,16 @@ private fun AuthFailedPreview() {
                 errorMessage = "Authentication failed (4009). Verify your OBS WebSocket password.",
                 scenes = emptyList(),
                 programScene = null,
+                audioInputs = emptyList(),
             ),
+            audioMetersFlow = MutableStateFlow(emptyMap()),
             onConnect = { _, _, _ -> },
             onDisconnect = {},
             onSelectScene = {},
+            onSetInputMuted = { _, _ -> },
+            onSetInputVolume = { _, _ -> },
+            onFinishInputVolumeDrag = {},
+            onSetAudioMetersEnabled = {},
         )
     }
 }
