@@ -35,6 +35,7 @@ interface ObsRepository {
     val state: StateFlow<ObsStateSnapshot>
     val previewFrames: StateFlow<PreviewFrames>
     val audioMeters: StateFlow<Map<String, ObsAudioMeter>>
+    val sceneThumbnails: StateFlow<Map<String, ByteArray>>
     fun connect(host: String, port: Int, password: String?)
     fun disconnect()
     fun setProgramScene(sceneName: String)
@@ -43,6 +44,7 @@ interface ObsRepository {
     fun triggerTake()
     fun setTransition(transitionName: String)
     fun setPreviewPolling(enabled: Boolean, intervalMs: Int, width: Int, height: Int)
+    fun setSceneThumbnailsEnabled(enabled: Boolean)
     fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean)
     fun triggerMediaAction(inputName: String, action: ObsMediaAction)
     fun setInputMuted(inputName: String, muted: Boolean)
@@ -89,6 +91,26 @@ fun emptyObsStateSnapshot(
     previewSlideshowInputs = previewSlideshowInputs,
 )
 
+internal fun reconcileSceneThumbnails(
+    current: Map<String, ByteArray>,
+    previousCollection: String?,
+    snapshot: ObsStateSnapshot,
+): Map<String, ByteArray> {
+    if (snapshot.status != ConnectionStatus.CONNECTED) {
+        return emptyMap()
+    }
+    if (previousCollection != null && snapshot.currentSceneCollection != previousCollection) {
+        return emptyMap()
+    }
+    if (current.isEmpty()) return current
+    val validScenes = snapshot.scenes.mapTo(HashSet()) { it.name }
+    return if (current.keys.all { it in validScenes }) {
+        current
+    } else {
+        current.filterKeys { it in validScenes }
+    }
+}
+
 class RustObsRepository : ObsRepository {
     private val _state = MutableStateFlow(emptyObsStateSnapshot())
     override val state: StateFlow<ObsStateSnapshot> = _state.asStateFlow()
@@ -99,13 +121,27 @@ class RustObsRepository : ObsRepository {
     private val _audioMeters = MutableStateFlow<Map<String, ObsAudioMeter>>(emptyMap())
     override val audioMeters: StateFlow<Map<String, ObsAudioMeter>> = _audioMeters.asStateFlow()
 
+    private val _sceneThumbnails = MutableStateFlow<Map<String, ByteArray>>(emptyMap())
+    override val sceneThumbnails: StateFlow<Map<String, ByteArray>> = _sceneThumbnails.asStateFlow()
+
+    private var lastSceneCollection: String? = null
+
     private val controller = ObsController(object : ObsEventListener {
         override fun onStateSnapshot(snapshot: ObsStateSnapshot) {
+            val prevCollection = lastSceneCollection
+            lastSceneCollection = if (snapshot.status == ConnectionStatus.CONNECTED) {
+                snapshot.currentSceneCollection
+            } else {
+                null
+            }
             _state.value = snapshot
             if (snapshot.status != ConnectionStatus.CONNECTED) {
                 _previewFrames.value = PreviewFrames()
             } else if (!snapshot.studioModeEnabled) {
                 _previewFrames.update { it.copy(previewFrame = null) }
+            }
+            _sceneThumbnails.update { current ->
+                reconcileSceneThumbnails(current, prevCollection, snapshot)
             }
         }
 
@@ -121,6 +157,10 @@ class RustObsRepository : ObsRepository {
         override fun onAudioMeters(meters: List<ObsAudioMeter>) {
             _audioMeters.value = meters.associateBy { it.name }
         }
+
+        override fun onSceneThumbnail(sceneName: String, jpegBytes: ByteArray) {
+            _sceneThumbnails.update { it + (sceneName to jpegBytes) }
+        }
     })
 
     override fun connect(host: String, port: Int, password: String?) {
@@ -129,7 +169,9 @@ class RustObsRepository : ObsRepository {
 
     override fun disconnect() {
         controller.disconnect()
+        lastSceneCollection = null
         _previewFrames.value = PreviewFrames()
+        _sceneThumbnails.value = emptyMap()
     }
 
     override fun setProgramScene(sceneName: String) {
@@ -159,6 +201,10 @@ class RustObsRepository : ObsRepository {
             width = width.toUInt(),
             height = height.toUInt(),
         )
+    }
+
+    override fun setSceneThumbnailsEnabled(enabled: Boolean) {
+        controller.setSceneThumbnailsEnabled(enabled)
     }
 
     override fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean) {
@@ -209,9 +255,14 @@ class FakeObsRepository(
     private val _audioMeters = MutableStateFlow(initialMeters)
     override val audioMeters: StateFlow<Map<String, ObsAudioMeter>> = _audioMeters.asStateFlow()
 
+    private val _sceneThumbnails = MutableStateFlow<Map<String, ByteArray>>(emptyMap())
+    override val sceneThumbnails: StateFlow<Map<String, ByteArray>> = _sceneThumbnails.asStateFlow()
+
     var lastConnectArgs: Triple<String, Int, String?>? = null
         private set
     var audioMetersEnabled: Boolean = false
+        private set
+    var sceneThumbnailsEnabled: Boolean = false
         private set
 
     var lastPreviewPollingConfig: PreviewPollingConfig? = null
@@ -227,6 +278,18 @@ class FakeObsRepository(
                 PreviewTarget.PROGRAM -> current.copy(programFrame = frame)
                 PreviewTarget.PREVIEW -> current.copy(previewFrame = frame)
             }
+        }
+    }
+
+    fun emitSceneThumbnail(sceneName: String, jpegBytes: ByteArray) {
+        _sceneThumbnails.update { it + (sceneName to jpegBytes) }
+    }
+
+    fun simulateSnapshot(snapshot: ObsStateSnapshot) {
+        val prevCollection = _state.value.currentSceneCollection
+        _state.value = snapshot
+        _sceneThumbnails.update { current ->
+            reconcileSceneThumbnails(current, prevCollection, snapshot)
         }
     }
 
@@ -260,6 +323,7 @@ class FakeObsRepository(
             )
         }
         _audioMeters.value = emptyMap()
+        _sceneThumbnails.value = emptyMap()
     }
 
     override fun setProgramScene(sceneName: String) {
@@ -303,6 +367,10 @@ class FakeObsRepository(
 
     override fun setPreviewPolling(enabled: Boolean, intervalMs: Int, width: Int, height: Int) {
         lastPreviewPollingConfig = PreviewPollingConfig(enabled, intervalMs, width, height)
+    }
+
+    override fun setSceneThumbnailsEnabled(enabled: Boolean) {
+        sceneThumbnailsEnabled = enabled
     }
 
     override fun setSceneItemEnabled(sceneName: String, itemId: Long, enabled: Boolean) {
@@ -364,7 +432,11 @@ class FakeObsRepository(
     }
 
     override fun setSceneCollection(name: String) {
+        val prevCollection = _state.value.currentSceneCollection
         _state.update { it.copy(currentSceneCollection = name) }
+        _sceneThumbnails.update { current ->
+            reconcileSceneThumbnails(current, prevCollection, _state.value)
+        }
     }
 
     override fun parseObswsUri(raw: String): Result<ObsWsUri> {

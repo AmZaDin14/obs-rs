@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by repository.state.collectAsStateWithLifecycle()
             val previewFrames by repository.previewFrames.collectAsStateWithLifecycle()
+            val sceneThumbnails by repository.sceneThumbnails.collectAsStateWithLifecycle()
             val hosts by hostStore.hosts.collectAsStateWithLifecycle()
             val settings by settingsStore.settings.collectAsStateWithLifecycle()
 
@@ -70,6 +71,7 @@ class MainActivity : ComponentActivity() {
                 ObsControlScreen(
                     state = state,
                     previewFrames = previewFrames,
+                    sceneThumbnails = sceneThumbnails,
                     audioMetersFlow = repository.audioMeters,
                     hosts = hosts,
                     activeHostId = activeHostId,
@@ -108,6 +110,7 @@ class MainActivity : ComponentActivity() {
                         onTriggerTake = repository::triggerTake,
                         onSelectTransition = repository::setTransition,
                         onSetPreviewPolling = repository::setPreviewPolling,
+                        onSetSceneThumbnailsEnabled = repository::setSceneThumbnailsEnabled,
                         onSetSceneItemEnabled = repository::setSceneItemEnabled,
                         onTriggerMediaAction = repository::triggerMediaAction,
                         onSetInputMuted = repository::setInputMuted,

@@ -90,6 +90,8 @@ impl ObsEventListener for ListenerBridge {
     }
 
     fn on_audio_meters(&self, _meters: Vec<obs_core::ObsAudioMeter>) {}
+
+    fn on_scene_thumbnail(&self, _scene_name: String, _jpeg_bytes: Vec<u8>) {}
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,7 +263,14 @@ async fn normal_mode_polls_program_scene_and_decodes_jpeg_without_snapshot_churn
     assert_eq!(frame.scene_name, "Slides");
     assert_eq!(frame.jpeg_bytes, fake_jpeg);
 
-    let reqs = server.screenshot_requests.lock().unwrap().clone();
+    let reqs: Vec<ScreenshotRequest> = server
+        .screenshot_requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r.image_width == Some(640) && r.image_height == Some(360))
+        .cloned()
+        .collect();
     assert!(!reqs.is_empty());
     assert_eq!(reqs[0].source_name, "Slides");
     assert_eq!(reqs[0].image_format, "jpeg");

@@ -60,6 +60,8 @@ impl ObsEventListener for ListenerBridge {
     fn on_audio_meters(&self, _meters: Vec<obs_core::ObsAudioMeter>) {}
 
     fn on_preview_frame(&self, _frame: obs_core::ObsPreviewFrame) {}
+
+    fn on_scene_thumbnail(&self, _scene_name: String, _jpeg_bytes: Vec<u8>) {}
 }
 
 #[derive(Clone)]
